@@ -36,7 +36,7 @@
 - **Design System "Garage Night" compartilhado**: tokens únicos em [`design/tokens.json`](design/tokens.json) compilados simultaneamente para o painel React (CSS) e o HUD DX (`client/theme.lua`), com fontes embarcadas (`Inter Tight`, `JetBrains Mono`, `Barlow Condensed`). Veja [`DESIGN.md`](DESIGN.md).
 - **HUD e marcadores no asfalto**: contagem regressiva no topo-central, telemetria compacta no inferior-central (respeitando a área do `velocimetro`), faixas SVG pintadas no asfalto sem halos neon (`assets/markers/`) e detecção anti-tunneling no cliente + servidor.
 - **Radar policial (190)**: disparo automático de pulsos periódicos no GPS das forças policiais após a largada.
-- **Track Studio 3D + 8 pistas oficiais**: criação visual de circuitos e arrancadas diretamente no mapa, além de 8 traçados iniciais sincronizados no MySQL (`StarterCircuits`).
+- **Track Studio 3D + 10 pistas oficiais**: criação visual de circuitos e arrancadas diretamente no mapa, além de 10 traçados iniciais sincronizados no MySQL (`StarterCircuits`).
 
 ---
 
