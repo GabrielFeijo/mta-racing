@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { RacingSnapshot } from '@/types/racing';
 import { formatDurationMs, formatMoney } from '@/lib/formatters';
-import { Card, EmptyState, Table } from '@/components/ui';
+import { Card, EmptyState, Select, Table } from '@/components/ui';
 
 interface LeaderboardsTabProps {
   snapshot: RacingSnapshot;
@@ -104,18 +104,17 @@ export function LeaderboardsTab({ snapshot }: LeaderboardsTabProps) {
         title="Melhores tempos por circuito"
         flush
         action={
-          <select
+          <Select
+            size="sm"
+            align="right"
             value={circuitFilter}
-            onChange={(e) => setCircuitFilter(Number(e.target.value))}
-            className="h-7 rounded-sm border border-line bg-bg2 px-2 text-xs text-ink outline-none focus:border-line-strong"
-          >
-            <option value={0}>Todos os circuitos</option>
-            {snapshot.circuits.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            onChange={setCircuitFilter}
+            className="min-w-[160px]"
+            options={[
+              { value: 0, label: 'Todos os circuitos' },
+              ...snapshot.circuits.map((c) => ({ value: c.id, label: c.name })),
+            ]}
+          />
         }
       >
         {filteredRecords.length === 0 ? (

@@ -5,7 +5,7 @@ import type { BuilderDraft, CircuitMode, CurrencyType, RacingSnapshot } from '@/
 import { formatMoney } from '@/lib/formatters';
 import { sendMtaAction } from '@/lib/mtaBridge';
 import { TrackMapPreview } from '@/components/TrackMapPreview';
-import { Button, Card, Tag } from '@/components/ui';
+import { Button, Card, Select, Tag } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 interface TrackStudioTabProps {
@@ -105,14 +105,15 @@ export function TrackStudioTab({ snapshot, externalDraft }: TrackStudioTabProps)
                   />
                 </Field>
                 <Field label="Modalidade">
-                  <select
+                  <Select<CircuitMode>
                     value={draft.mode}
-                    onChange={(e) => setDraft({ ...draft, mode: e.target.value as CircuitMode })}
-                    className={FIELD}
-                  >
-                    <option value="sprint">Arrancada / ponto a ponto</option>
-                    <option value="circuit">Circuito fechado (voltas)</option>
-                  </select>
+                    onChange={(mode) => setDraft({ ...draft, mode })}
+                    className="w-full"
+                    options={[
+                      { value: 'sprint', label: 'Arrancada / ponto a ponto' },
+                      { value: 'circuit', label: 'Circuito fechado (voltas)' },
+                    ]}
+                  />
                 </Field>
               </div>
 
@@ -183,24 +184,26 @@ export function TrackStudioTab({ snapshot, externalDraft }: TrackStudioTabProps)
                   />
                 </Field>
                 <Field label="Moeda de entrada">
-                  <select
+                  <Select<CurrencyType>
                     value={draft.entryCurrency}
-                    onChange={(e) => setDraft({ ...draft, entryCurrency: e.target.value as CurrencyType })}
-                    className={FIELD}
-                  >
-                    <option value="clean">Dinheiro limpo</option>
-                    <option value="dirty">Dinheiro sujo (blocos)</option>
-                  </select>
+                    onChange={(entryCurrency) => setDraft({ ...draft, entryCurrency })}
+                    className="w-full"
+                    options={[
+                      { value: 'clean', label: 'Dinheiro limpo' },
+                      { value: 'dirty', label: 'Dinheiro sujo (blocos)' },
+                    ]}
+                  />
                 </Field>
                 <Field label="Moeda do prêmio">
-                  <select
+                  <Select<CurrencyType>
                     value={draft.payoutCurrency}
-                    onChange={(e) => setDraft({ ...draft, payoutCurrency: e.target.value as CurrencyType })}
-                    className={FIELD}
-                  >
-                    <option value="dirty">Dinheiro sujo (blocos)</option>
-                    <option value="clean">Dinheiro limpo (taxa {houseFeePercent}%)</option>
-                  </select>
+                    onChange={(payoutCurrency) => setDraft({ ...draft, payoutCurrency })}
+                    className="w-full"
+                    options={[
+                      { value: 'dirty', label: 'Dinheiro sujo (blocos)' },
+                      { value: 'clean', label: `Dinheiro limpo (taxa ${houseFeePercent}%)` },
+                    ]}
+                  />
                 </Field>
               </div>
             </div>

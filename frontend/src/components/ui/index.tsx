@@ -204,3 +204,6 @@ export function Kbd({ children }: { children: ReactNode }) {
     <kbd className="rounded-sm border border-line-strong bg-bg2 px-1.5 font-mono text-2xs text-ink-dim">{children}</kbd>
   );
 }
+
+export { Select } from './Select';
+export type { SelectOption, SelectProps } from './Select';

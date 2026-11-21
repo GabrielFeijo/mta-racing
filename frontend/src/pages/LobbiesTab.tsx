@@ -5,7 +5,7 @@ import { formatCurrencyShort, formatMoney } from '@/lib/formatters';
 import { sendMtaAction } from '@/lib/mtaBridge';
 import { TrackMapPreview } from '@/components/TrackMapPreview';
 import { Chip372Icon } from '@/components/Chip372Icon';
-import { Button, Card, EmptyState, Tag } from '@/components/ui';
+import { Button, Card, EmptyState, Select, Tag } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 interface LobbiesTabProps {
@@ -14,7 +14,6 @@ interface LobbiesTabProps {
 
 const FIELD_BASE =
   'h-8 rounded-sm border border-line bg-bg2 px-2.5 text-[13px] text-ink outline-none focus:border-line-strong';
-const FIELD = cn(FIELD_BASE, 'w-full');
 
 const currencyLabel = (c: string) => (c === 'dirty' ? 'Sujo (blocos)' : formatCurrencyShort(c));
 
@@ -98,17 +97,16 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
 
           <div>
             <label className="mb-1 block text-2xs text-ink-dim">Circuito</label>
-            <select
+            <Select
               value={selectedCircuit?.id ?? ''}
-              onChange={(e) => setSelectedCircuitId(Number(e.target.value))}
-              className={FIELD}
-            >
-              {activeCircuits.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.mode === 'circuit' ? `${c.laps}V` : 'Arrancada'} • {formatMoney(c.entryFee)})
-                </option>
-              ))}
-            </select>
+              onChange={(id) => setSelectedCircuitId(id)}
+              placeholder="Nenhum circuito ativo"
+              className="w-full"
+              options={activeCircuits.map((c) => ({
+                value: c.id,
+                label: `${c.name} (${c.mode === 'circuit' ? `${c.laps}V` : 'Arrancada'} • ${formatMoney(c.entryFee)})`,
+              }))}
+            />
           </div>
 
           {selectedCircuit ? (
@@ -249,17 +247,15 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
+                      <Select
                         value={betTargets[run.id] ?? firstTarget}
-                        onChange={(e) => setBetTargets({ ...betTargets, [run.id]: Number(e.target.value) })}
-                        className={cn(FIELD_BASE, 'min-w-[140px] flex-1')}
-                      >
-                        {run.participants.map((p) => (
-                          <option key={p.charId} value={p.charId}>
-                            Apostar em {p.name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(targetId) => setBetTargets({ ...betTargets, [run.id]: targetId })}
+                        className="min-w-[140px] flex-1"
+                        options={run.participants.map((p) => ({
+                          value: p.charId,
+                          label: `Apostar em ${p.name}`,
+                        }))}
+                      />
                       <input
                         type="number"
                         min={minSideBet}
