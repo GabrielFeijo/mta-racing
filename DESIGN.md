@@ -38,8 +38,8 @@ Generates `frontend/src/styles/tokens.css`, `client/theme.lua`, and copies fonts
 Font files live in `assets/fonts/` (OFL licenses included). CEF loads them relatively from `frontend/dist/fonts/`; MTA loads the `.ttf` files via `dxCreateFont` in `client/fonts.lua`.
 
 ## Components & HUD
-- **Dashboard primitives**: `frontend/src/components/ui/index.tsx` (`Button`, `Card`, `Stat`, `Tag`, `Table`, `Tabs`, `Toast`, `EmptyState`, `Meter`, `Kbd`).
-- **HUD (`client/race_hud.lua` + `client/ui_kit.lua`)**: countdown at top-center, active race telemetry at bottom-center; bottom-right stays clear for `velocimetro`.
+- **Dashboard primitives**: `frontend/src/components/ui/index.ts` (`Button`, `Card`, `Stat`, `Tag`, `Table`, `Tabs`, `Toast`, `EmptyState`, `Meter`, `Select`).
+- **HUD (`client/race-hud.lua` + `client/ui-kit.lua`)**: countdown at top-center, active race telemetry at bottom-center; bottom-right stays clear for `velocimetro`.
 - **Markers (`assets/markers/*.svg`)**: worn matte-white asphalt markings (`#F1EFE8`); vendor seal styled after the chip paper label.
 
 ## Build & Deploy

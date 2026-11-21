@@ -32,11 +32,11 @@
 ## 🎯 Destaques
 
 - **Inscrição clandestina por item**: exige o **Chip de Racha Clandestino** (`ID 372` no `spc_items`), adquirido no contato NPC nas docas de Los Santos e consumido somente na largada.
-- **Economia mista e apostas paralelas**: inscrições, premiações de pódio e apostas paralelas configuráveis entre dinheiro limpo e blocos de dinheiro sujo (`ID 230`), com cálculo automático de taxas e estorno em [`config.lua`](config.lua).
+- **Economia mista, apostas e resgate seguro**: inscrições, premiações de pódio e apostas paralelas configuráveis entre dinheiro limpo e blocos de dinheiro sujo (`ID 230`), com cálculo automático de taxas, fila de pagamento offline (`mta_race_pending_payouts`) e resgate automático ou via `/resgatarcorrida`.
 - **Design System "Garage Night" compartilhado**: tokens únicos em [`design/tokens.json`](design/tokens.json) compilados simultaneamente para o painel React (CSS) e o HUD DX (`client/theme.lua`), com fontes embarcadas (`Inter Tight`, `JetBrains Mono`, `Barlow Condensed`). Veja [`DESIGN.md`](DESIGN.md).
 - **HUD e marcadores no asfalto**: contagem regressiva no topo-central, telemetria compacta no inferior-central (respeitando a área do `velocimetro`), faixas SVG pintadas no asfalto sem halos neon (`assets/markers/`) e detecção anti-tunneling no cliente + servidor.
 - **Radar policial (190)**: disparo automático de pulsos periódicos no GPS das forças policiais após a largada.
-- **Track Studio 3D + 10 pistas oficiais**: criação visual de circuitos e arrancadas diretamente no mapa, além de 10 traçados iniciais sincronizados no MySQL (`StarterCircuits`).
+- **Track Studio 3D + 10 pistas oficiais**: criação visual de circuitos e arrancadas diretamente no mapa, além de 10 traçados iniciais sincronizados no MySQL (`shared/starter-circuits.lua`).
 
 ---
 
@@ -45,6 +45,7 @@
 | Comando / Tecla | Contexto | Ação |
 | :--- | :--- | :--- |
 | `/corridas` ou `F7` | Geral | Abre ou fecha o painel CEF de corridas |
+| `/resgatarcorrida` | Geral | Resgata prêmios ou estornos retidos (offline / mochila cheia) |
 | `/criarpista` | Staff / autorizado | Inicia o construtor 3D de pistas no mapa |
 | `E` | Contato clandestino | Compra o Chip de Racha (`#372`) |
 | `E` / `G` / `Z` | Track Builder 3D | Marca checkpoint (`E`), vaga de grid (`G`) ou desfaz ponto (`Z`) |
@@ -58,28 +59,34 @@
 mta_racing/
 ├── assets/
 │   ├── fonts/                 # Inter Tight, JetBrains Mono, Barlow Condensed (OFL)
-│   ├── markers/               # SVGs de pista pintados no asfalto + selo do contato
-│   └── shaders/               # Shader leve de renderização dos balizadores
+│   ├── markers/               # SVGs de pista pintados no asfalto + selo do contato (kebab-case)
+│   └── shaders/               # Shaders leves de decalque no asfalto e balizadores
 ├── client/
 │   ├── theme.lua              # Tokens RGB gerados automaticamente (não editar à mão)
-│   ├── ui_kit.lua             # Primitivos DX (escala, painel, label, medidor, easing)
+│   ├── ui-kit.lua             # Primitivos DX (escala, painel, label, medidor, easing)
 │   ├── fonts.lua              # Carregamento de fontes locais com fallback seguro
-│   ├── race_hud.lua           # HUD de contagem regressiva e corrida ativa
-│   ├── custom_markers.lua     # Renderização 3D das faixas no asfalto e tags
-│   ├── race_world.lua         # Loop de corrida, blips e detecção anti-tunneling
-│   ├── circuit_builder.lua    # Modo de captura 3D de checkpoints e grid
-│   ├── npc_vendor.lua         # Prompt e interação com o contato clandestino
-│   └── ui_bridge.lua          # Browser CEF e ponte bidirecional JS <-> Lua
+│   ├── surface-sampler.lua    # Cache espacial de raycast e normal de superfície 3D
+│   ├── custom-markers.lua     # Renderização 3D das faixas no asfalto e tags
+│   ├── race-hud.lua           # HUD de contagem regressiva e corrida ativa
+│   ├── race-world.lua         # Loop de corrida, blips e detecção anti-tunneling
+│   ├── circuit-builder.lua    # Modo de captura 3D de checkpoints e grid
+│   ├── npc-vendor.lua         # Prompt e interação com o contato clandestino
+│   └── ui-bridge.lua          # Browser CEF e ponte bidirecional JS <-> Lua
 ├── server/
-│   ├── database.lua           # Persistência MySQL (circuitos, runs, resultados, apostas)
-│   ├── circuits.lua           # Catálogo e sincronização dos circuitos iniciais
-│   ├── race_manager.lua       # Máquina de estados, validação, abandono e pódio
-│   ├── betting.lua            # Registro, liquidação e estorno de apostas
-│   ├── police_alert.lua       # Alertas 190 e pulsos periódicos no GPS
-│   ├── npc_vendor.lua         # Ped vendedor e venda do Chip #372
+│   ├── database.lua           # Persistência MySQL (circuitos, runs, resultados, apostas, resgates)
 │   ├── integrations.lua       # Ponte com resources externos do servidor
-│   └── main.lua               # Inicialização, binds e ações vindas do CEF
+│   ├── payout-queue.lua       # Fila de créditos/estornos para jogadores offline ou mochila cheia
+│   ├── police-alert.lua       # Alertas 190 e pulsos periódicos no GPS (diff incremental)
+│   ├── circuits.lua           # Catálogo e sincronização dos circuitos iniciais
+│   ├── betting.lua            # Registro, liquidação e estorno de apostas
+│   ├── race-validation.lua    # Elegibilidade, ranking ao vivo e validação anti-tunneling
+│   ├── race-grid.lua          # Posicionamento no grid, amostragem e tolerância de abandono
+│   ├── race-manager.lua       # Máquina de estados das baterias
+│   ├── snapshot-service.lua   # Cache de histórico e broadcast otimizado ao painel
+│   ├── npc-vendor.lua         # Ped vendedor e venda atômica do Chip #372
+│   └── main.lua               # Inicialização, binds, comandos e ações vindas do CEF
 ├── shared/
+│   ├── starter-circuits.lua   # Catálogo oficial das 10 pistas iniciais
 │   └── utils.lua              # Cálculo de trajeto, desgaste do veículo, cinto e exports
 ├── design/
 │   ├── tokens.json            # Fonte única de cores, fontes e métricas do HUD
@@ -96,7 +103,7 @@ mta_racing/
 
 ## 🔌 Exports e Instalação
 
-### Exports disponíveis ([`meta.xml`](meta.xml))a
+### Exports disponíveis ([`meta.xml`](meta.xml))
 
 - `getVehicleRealStats(vehicle)` (`shared`)
 - `isPlayerInIllegalRace(player)` (`shared`)
@@ -122,7 +129,7 @@ Os arquivos servidos pelo CEF em `frontend/dist/` já vêm compilados no resourc
 # 1. Regenera tokens CSS, client/theme.lua e copia fontes para frontend/public/fonts
 node design/build-tokens.mjs
 
-# 2. Preview local fora do MTA (usa dados mockados de mtaBridge.ts)
+# 2. Preview local fora do MTA (usa dados mockados de dev-mock-snapshot.ts)
 cd frontend
 npm install
 npm run dev
