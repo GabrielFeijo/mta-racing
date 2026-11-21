@@ -1,5 +1,4 @@
 texture gTexture;
-float gTime = 0.0;
 
 sampler2D TexSampler = sampler_state
 {
