@@ -1,6 +1,6 @@
 export type CurrencyType = 'clean' | 'dirty';
 export type CircuitMode = 'sprint' | 'circuit';
-export type RunStatus = 'lobby' | 'countdown' | 'running' | 'finished' | 'cancelled';
+type RunStatus = 'lobby' | 'countdown' | 'running' | 'finished' | 'cancelled';
 export type ResultStatus = 'finished' | 'dnf_timeout' | 'dnf_exploded' | 'dnf_abandoned' | 'dnf_arrested';
 
 export interface CheckpointPoint {
@@ -37,27 +37,20 @@ export interface Circuit {
   isActive: boolean;
 }
 
-export interface VehicleWear {
-  engine: number;
-  brakes: number;
-  tires: number;
-}
-
-export interface VehicleStats {
+interface VehicleStats {
   engine: number;
   tires: number;
   fuel: number;
   health?: number;
 }
 
-export interface PlayerVehicleSummary {
+interface PlayerVehicleSummary {
   model: number;
   name: string;
   eligible: boolean;
   reason: string;
   health: number;
-  stats?: VehicleStats;
-  wear?: VehicleWear;
+  stats: VehicleStats;
 }
 
 export interface PlayerProfile {
@@ -72,7 +65,7 @@ export interface PlayerProfile {
   vehicle?: PlayerVehicleSummary | null;
 }
 
-export interface ActiveParticipant {
+interface ActiveParticipant {
   charId: number;
   name: string;
   vehicleModel: number;
@@ -83,7 +76,7 @@ export interface ActiveParticipant {
   topSpeedKmh: number;
 }
 
-export interface ActiveBetSummary {
+interface ActiveBetSummary {
   bettorName: string;
   targetCharId: number;
   targetName: string;
@@ -114,7 +107,7 @@ export interface ActiveRun {
   bets: ActiveBetSummary[];
 }
 
-export interface RecentRunRow {
+interface RecentRunRow {
   id: number;
   circuit_id: number;
   circuit_name: string;
@@ -134,7 +127,7 @@ export interface RecentRunRow {
   participant_count: number;
 }
 
-export interface RecentPlacementRow {
+interface RecentPlacementRow {
   id: number;
   run_id: number;
   circuit_id: number;
@@ -166,7 +159,7 @@ export interface TopRacerRow {
   total_prize: number;
 }
 
-export interface TrackRecordRow {
+interface TrackRecordRow {
   circuit_id: number;
   circuit_name: string;
   circuit_mode: CircuitMode;
@@ -178,7 +171,7 @@ export interface TrackRecordRow {
   achieved_at: string;
 }
 
-export interface RunDetailsResult {
+interface RunDetailsResult {
   char_id: number;
   player_name: string;
   vehicle_model: number;
@@ -194,7 +187,7 @@ export interface RunDetailsResult {
   prize_won: number;
 }
 
-export interface RunDetailsBet {
+interface RunDetailsBet {
   bettor_name: string;
   target_name: string;
   amount: number;
@@ -258,6 +251,7 @@ export interface RacingClientConfig {
   minSideBet: number;
   maxSideBet: number;
   cleanHouseFeePercent: number;
+  allowParticipantBetting: boolean;
 }
 
 export interface RacingSnapshot {
@@ -275,4 +269,5 @@ export interface RacingSnapshot {
 export interface ActionFeedback {
   ok: boolean;
   message: string;
+  action?: string;
 }

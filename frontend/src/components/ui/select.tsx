@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-export interface SelectOption<T extends string | number = string | number> {
+interface SelectOption<T extends string | number = string | number> {
   value: T;
   label: string;
   disabled?: boolean;
 }
 
-export interface SelectProps<T extends string | number = string | number> {
+interface SelectProps<T extends string | number = string | number> {
   value: T | '';
   options: ReadonlyArray<SelectOption<T>>;
   onChange: (value: T) => void;

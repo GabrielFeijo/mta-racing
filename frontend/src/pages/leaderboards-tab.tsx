@@ -1,16 +1,12 @@
 import { useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import type { RacingSnapshot } from '@/types/racing';
 import { formatDurationMs, formatMoney } from '@/lib/formatters';
+import { TopRacersChart } from '@/components/top-racers-chart';
 import { Card, EmptyState, Select, Table } from '@/components/ui';
 
 interface LeaderboardsTabProps {
   snapshot: RacingSnapshot;
 }
-
-const C_BRASS = '#C8A455';
-const C_DIM = '#A29F94';
-const C_LINE = '#2C2E33';
 
 export function LeaderboardsTab({ snapshot }: LeaderboardsTabProps) {
   const [circuitFilter, setCircuitFilter] = useState<number>(0);
@@ -18,12 +14,6 @@ export function LeaderboardsTab({ snapshot }: LeaderboardsTabProps) {
   const filteredRecords = snapshot.trackRecords.filter(
     (rec) => circuitFilter === 0 || rec.circuit_id === circuitFilter
   );
-
-  const chartData = snapshot.topRacers.slice(0, 6).map((r) => ({
-    name: r.player_name.slice(0, 12),
-    Vitorias: Number(r.wins),
-    Podios: Number(r.podiums),
-  }));
 
   return (
     <div className="space-y-4">
@@ -64,39 +54,7 @@ export function LeaderboardsTab({ snapshot }: LeaderboardsTabProps) {
         </Card>
 
         <Card title="Vitórias e pódios (top 6)" className="xl:col-span-5">
-          <div className="h-60 w-full">
-            {chartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData}>
-                  <CartesianGrid stroke={C_LINE} vertical={false} />
-                  <XAxis dataKey="name" stroke={C_DIM} fontSize={10} tickLine={false} axisLine={{ stroke: C_LINE }} />
-                  <YAxis stroke={C_DIM} fontSize={10} allowDecimals={false} tickLine={false} axisLine={false} />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-                    contentStyle={{
-                      backgroundColor: '#16171A',
-                      border: '1px solid #3D4046',
-                      borderRadius: '2px',
-                      fontSize: '11px',
-                      color: '#ECE8DC',
-                    }}
-                  />
-                  <Bar dataKey="Vitorias" fill={C_BRASS} radius={[1, 1, 0, 0]} />
-                  <Bar dataKey="Podios" fill={C_DIM} radius={[1, 1, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <EmptyState title="Sem dados suficientes para o gráfico" />
-            )}
-          </div>
-          <div className="mt-2 flex items-center gap-4 text-2xs text-ink-dim">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-sm bg-brass" /> Vitórias
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-sm bg-ink-dim" /> Pódios
-            </span>
-          </div>
+          <TopRacersChart topRacers={snapshot.topRacers} />
         </Card>
       </div>
 

@@ -15,6 +15,7 @@ export function OverviewTab({ snapshot, onSelectRun, onGoToLobbies }: OverviewTa
 
   useEffect(() => {
     setTickOffset(0);
+    if (snapshot.liveRuns.length === 0) return undefined;
     const id = window.setInterval(() => setTickOffset((prev) => prev + 1), 1000);
     return () => window.clearInterval(id);
   }, [snapshot]);

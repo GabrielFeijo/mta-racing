@@ -97,7 +97,7 @@ export function RaceDetailsModal({ details, loading, onClose }: RaceDetailsModal
                       <th>Status</th>
                       <th>Tempo</th>
                       <th>Vel. máx.</th>
-                      <th>Motor / pneus / freios</th>
+                      <th>Motor / pneus / comb.</th>
                       <th className="text-right">Prêmio</th>
                     </tr>
                   </thead>

@@ -7,16 +7,15 @@ import type {
   RunDetailsPayload,
 } from '@/types/racing';
 import { formatMoney } from '@/lib/formatters';
-import { sendMtaAction, subscribeMtaMessages } from '@/lib/mtaBridge';
-import { OverviewTab } from '@/pages/OverviewTab';
-import { LobbiesTab } from '@/pages/LobbiesTab';
-import { LeaderboardsTab } from '@/pages/LeaderboardsTab';
-import { HistoryTab } from '@/pages/HistoryTab';
-import { TrackStudioTab } from '@/pages/TrackStudioTab';
-import { RaceDetailsModal } from '@/components/RaceDetailsModal';
-import { WearMeterRow } from '@/components/WearMeterRow';
-import { Chip372Icon } from '@/components/Chip372Icon';
-import { Button, Tabs, Tag, Toast } from '@/components/ui';
+import { sendMtaAction, subscribeMtaMessages } from '@/lib/mta-bridge';
+import { OverviewTab } from '@/pages/overview-tab';
+import { LobbiesTab } from '@/pages/lobbies-tab';
+import { LeaderboardsTab } from '@/pages/leaderboards-tab';
+import { HistoryTab } from '@/pages/history-tab';
+import { TrackStudioTab } from '@/pages/track-studio-tab';
+import { RaceDetailsModal } from '@/components/race-details-modal';
+import { Chip372Icon } from '@/components/chip-372-icon';
+import { Button, Meter, Tabs, Tag, Toast } from '@/components/ui';
 
 type TabKey = 'overview' | 'lobbies' | 'leaderboards' | 'history' | 'studio';
 
@@ -32,6 +31,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [snapshot, setSnapshot] = useState<RacingSnapshot | null>(null);
   const [builderDraft, setBuilderDraft] = useState<BuilderDraft | null>(null);
+  const [saveSuccessSeq, setSaveSuccessSeq] = useState(0);
   const [selectedRunDetails, setSelectedRunDetails] = useState<RunDetailsPayload | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
@@ -45,6 +45,10 @@ export default function App() {
         setSelectedRunDetails(msg.data);
       } else if (msg.type === 'feedback') {
         setFeedback(msg.data);
+        if (msg.data.ok && msg.data.action === 'saveCircuit') {
+          setBuilderDraft(null);
+          setSaveSuccessSeq((seq) => seq + 1);
+        }
       } else if (msg.type === 'builderDraft') {
         setBuilderDraft(msg.data);
         setActiveTab('studio');
@@ -114,9 +118,9 @@ export default function App() {
         {profile.vehicle && (
           <div className="space-y-2 border-t border-line px-4 py-3">
             <div className="truncate text-[13px] font-medium text-ink">{profile.vehicle.name}</div>
-            <WearMeterRow label="Motor" value={profile.vehicle.stats?.engine ?? profile.vehicle.wear?.engine ?? 100} />
-            <WearMeterRow label="Pneus" value={profile.vehicle.stats?.tires ?? profile.vehicle.wear?.tires ?? 100} />
-            <WearMeterRow label="Comb." value={profile.vehicle.stats?.fuel ?? profile.vehicle.wear?.brakes ?? 100} />
+            <Meter label="Motor" value={profile.vehicle.stats.engine} />
+            <Meter label="Pneus" value={profile.vehicle.stats.tires} />
+            <Meter label="Comb." value={profile.vehicle.stats.fuel} />
           </div>
         )}
       </aside>
@@ -166,7 +170,9 @@ export default function App() {
           {activeTab === 'lobbies' && <LobbiesTab snapshot={snapshot} />}
           {activeTab === 'leaderboards' && <LeaderboardsTab snapshot={snapshot} />}
           {activeTab === 'history' && <HistoryTab snapshot={snapshot} onSelectRun={handleOpenRunDetails} />}
-          {activeTab === 'studio' && <TrackStudioTab snapshot={snapshot} externalDraft={builderDraft} />}
+          {activeTab === 'studio' && (
+            <TrackStudioTab snapshot={snapshot} externalDraft={builderDraft} saveSuccessSeq={saveSuccessSeq} />
+          )}
         </main>
       </div>
 
