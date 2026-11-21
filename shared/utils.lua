@@ -39,6 +39,12 @@ function MtaRaceUtils.formatDurationMs(ms)
     return string.format("%02d:%02d.%03d", minutes, seconds, millis)
 end
 
+function MtaRaceUtils.getDistance2D(x1, y1, x2, y2)
+    local dx = (tonumber(x2) or 0) - (tonumber(x1) or 0)
+    local dy = (tonumber(y2) or 0) - (tonumber(y1) or 0)
+    return math.sqrt(dx * dx + dy * dy)
+end
+
 function MtaRaceUtils.calculatePathDistanceKm(points, isLoop)
     if type(points) ~= "table" or #points < 2 then
         return 0
@@ -69,12 +75,12 @@ function MtaRaceUtils.isVehicleEligible(vehicle)
     end
 
     local vType = getVehicleType(vehicle)
-    if not MtaRaceConfig.AllowedVehicleTypes[vType] then
+    if not Config.AllowedVehicleTypes[vType] then
         return false, "Apenas carros e motos podem competir."
     end
 
     local model = getElementModel(vehicle)
-    if MtaRaceConfig.BlockedVehicleModels[model] then
+    if Config.BlockedVehicleModels[model] then
         return false, "Este modelo de veículo não é permitido em rachas."
     end
 
@@ -112,7 +118,7 @@ function MtaRaceUtils.vehicleSupportsSeatbelt(vehicle)
     if not isElement(vehicle) or getElementType(vehicle) ~= "vehicle" then
         return false
     end
-    local beltTypes = MtaRaceConfig.Race.seatbeltVehicleTypes
+    local beltTypes = Config.Race.seatbeltVehicleTypes
     return type(beltTypes) == "table" and beltTypes[getVehicleType(vehicle)] == true
 end
 
@@ -120,7 +126,7 @@ function MtaRaceUtils.isSeatbeltFastened(player, vehicle)
     if not isElement(player) or not MtaRaceUtils.vehicleSupportsSeatbelt(vehicle) then
         return false
     end
-    local key = MtaRaceConfig.Race.seatbeltElementData or "veh:ov"
+    local key = Config.Race.seatbeltElementData or "veh:ov"
     return getElementData(player, key) == true
 end
 
@@ -128,14 +134,13 @@ function MtaRaceUtils.isPlayerInIllegalRace(player)
     if not isElement(player) then
         return false
     end
-    return getElementData(player, "mta_race:activeRunId") ~= false and getElementData(player, "mta_race:activeRunId") ~= nil
+    local activeRunId = getElementData(player, "mta_race:activeRunId")
+    return activeRunId ~= false and activeRunId ~= nil
 end
 
 function MtaRaceUtils.getClosestDistanceToSegment2D(ax, ay, az, bx, by, bz, px, py, pz)
     if not ax or not ay or not az then
-        local dx = px - bx
-        local dy = py - by
-        return math.sqrt(dx * dx + dy * dy), math.abs(pz - bz)
+        return MtaRaceUtils.getDistance2D(px, py, bx, by), math.abs(pz - bz)
     end
 
     local abx = bx - ax
@@ -153,9 +158,16 @@ function MtaRaceUtils.getClosestDistanceToSegment2D(ax, ay, az, bx, by, bz, px, 
     local cy = ay + t * aby
     local cz = az + t * abz
 
-    local dx = px - cx
-    local dy = py - cy
-    return math.sqrt(dx * dx + dy * dy), math.abs(pz - cz)
+    return MtaRaceUtils.getDistance2D(px, py, cx, cy), math.abs(pz - cz)
+end
+
+function MtaRaceUtils.getEffectiveMinPlayers(circuit)
+    local raceCfg = Config.Race
+    if raceCfg.useGlobalMinPlayers then
+        return MtaRaceUtils.sanitizeNumber(raceCfg.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, 2)
+    end
+    local raw = circuit and circuit.minPlayers or raceCfg.defaultMinPlayers
+    return MtaRaceUtils.sanitizeNumber(raw, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)
 end
 
 function MtaRaceUtils.getVehicleChassisReach(vehicle)
@@ -169,15 +181,6 @@ function MtaRaceUtils.getVehicleChassisReach(vehicle)
     local halfWidth = math.max(math.abs(minX), math.abs(maxX))
     local halfLength = math.max(math.abs(minY), math.abs(maxY))
     return MtaRaceUtils.clamp((halfWidth + halfLength) * 0.45, 1.0, 3.8)
-end
-
-function MtaRaceUtils.getEffectiveMinPlayers(circuit)
-    local raceCfg = Config.Race
-    if raceCfg.useGlobalMinPlayers then
-        return MtaRaceUtils.sanitizeNumber(raceCfg.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, 1)
-    end
-    local raw = circuit and circuit.minPlayers or raceCfg.defaultMinPlayers
-    return MtaRaceUtils.sanitizeNumber(raw, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)
 end
 
 function getVehicleRealStats(vehicle)
