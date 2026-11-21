@@ -86,6 +86,19 @@ local SCHEMA_QUERIES = {
             INDEX idx_mta_bets_run (run_id),
             INDEX idx_mta_bets_bettor (bettor_char_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]],
+    [[
+        CREATE TABLE IF NOT EXISTS mta_race_pending_payouts (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            char_id INT NOT NULL,
+            amount INT UNSIGNED NOT NULL,
+            currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'clean',
+            reason VARCHAR(128) NOT NULL DEFAULT '',
+            claimed TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            claimed_at DATETIME NULL,
+            INDEX idx_mta_payouts_pending (char_id, claimed)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ]]
 }
 
@@ -108,10 +121,6 @@ function MtaRaceDB.init()
     return true
 end
 
-function MtaRaceDB.isReady()
-    return connection ~= nil
-end
-
 function MtaRaceDB.query(callback, sql, ...)
     if not connection then
         if callback then
@@ -126,6 +135,54 @@ function MtaRaceDB.query(callback, sql, ...)
             callback(rows, numRows, lastInsertId)
         end
     end, connection, sql, ...)
+end
+
+function MtaRaceDB.queryAll(specs, callback)
+    if type(specs) ~= "table" then
+        if callback then
+            callback({})
+        end
+        return
+    end
+
+    local keys = {}
+    for key in pairs(specs) do
+        table.insert(keys, key)
+    end
+
+    if #keys == 0 then
+        if callback then
+            callback({})
+        end
+        return
+    end
+
+    if not connection then
+        local empty = {}
+        for _, key in ipairs(keys) do
+            empty[key] = {}
+        end
+        if callback then
+            callback(empty)
+        end
+        return
+    end
+
+    local results = {}
+    local pending = #keys
+    local unpackFn = unpack or table.unpack
+
+    for _, key in ipairs(keys) do
+        local spec = specs[key]
+        local args = spec.args or {}
+        MtaRaceDB.query(function(rows)
+            results[key] = rows or {}
+            pending = pending - 1
+            if pending == 0 and callback then
+                callback(results)
+            end
+        end, spec.sql, unpackFn(args, 1, #args))
+    end
 end
 
 function MtaRaceDB.exec(sql, ...)
@@ -270,9 +327,20 @@ function MtaRaceDB.fetchTrackRecords(limitCount, callback)
             res.top_speed_kmh,
             DATE_FORMAT(res.created_at, '%Y-%m-%d %H:%i:%s') AS achieved_at
         FROM mta_race_results res
+        INNER JOIN (
+            SELECT r1.circuit_id, MIN(r1.id) AS record_id
+            FROM mta_race_results r1
+            INNER JOIN (
+                SELECT circuit_id, MIN(finish_time_ms) AS best_ms
+                FROM mta_race_results
+                WHERE status = 'finished' AND finish_time_ms > 0
+                GROUP BY circuit_id
+            ) best ON best.circuit_id = r1.circuit_id AND best.best_ms = r1.finish_time_ms
+            WHERE r1.status = 'finished'
+            GROUP BY r1.circuit_id
+        ) picked ON picked.record_id = res.id
         INNER JOIN mta_race_circuits c ON c.id = res.circuit_id
-        WHERE res.status = 'finished' AND res.finish_time_ms > 0
-        ORDER BY res.finish_time_ms ASC
+        ORDER BY c.id ASC
         LIMIT ?
     ]]
 
@@ -320,27 +388,34 @@ function MtaRaceDB.fetchRunDetails(runId, callback)
         end
 
         local runInfo = runRows[1]
-        MtaRaceDB.query(function(resultRows)
-            MtaRaceDB.query(function(betRows)
-                callback({
-                    run = runInfo,
-                    results = resultRows or {},
-                    bets = betRows or {},
-                })
-            end, [[
-                SELECT bettor_name, target_name, amount, currency, payout, status
-                FROM mta_race_bets
-                WHERE run_id = ?
-                ORDER BY amount DESC
-            ]], targetRunId)
-        end, [[
-            SELECT
-                char_id, player_name, vehicle_model, vehicle_name,
-                position, status, finish_time_ms, best_lap_ms, top_speed_kmh,
-                wear_engine, wear_brakes, wear_tires, prize_won
-            FROM mta_race_results
-            WHERE run_id = ?
-            ORDER BY (position = 0) ASC, position ASC, finish_time_ms ASC
-        ]], targetRunId)
+        MtaRaceDB.queryAll({
+            results = {
+                sql = [[
+                    SELECT
+                        char_id, player_name, vehicle_model, vehicle_name,
+                        position, status, finish_time_ms, best_lap_ms, top_speed_kmh,
+                        wear_engine, wear_brakes, wear_tires, prize_won
+                    FROM mta_race_results
+                    WHERE run_id = ?
+                    ORDER BY (position = 0) ASC, position ASC, finish_time_ms ASC
+                ]],
+                args = { targetRunId },
+            },
+            bets = {
+                sql = [[
+                    SELECT bettor_name, target_name, amount, currency, payout, status
+                    FROM mta_race_bets
+                    WHERE run_id = ?
+                    ORDER BY amount DESC
+                ]],
+                args = { targetRunId },
+            },
+        }, function(payload)
+            callback({
+                run = runInfo,
+                results = payload.results or {},
+                bets = payload.bets or {},
+            })
+        end)
     end, runSql, targetRunId)
 end

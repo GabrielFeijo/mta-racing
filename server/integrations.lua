@@ -5,6 +5,26 @@ local function isResourceRunning(name)
     return res ~= false and getResourceState(res) == "running"
 end
 
+local function isPlayerInAclGroups(player, groupList)
+    if type(groupList) ~= "table" then
+        return false
+    end
+
+    local account = getPlayerAccount(player)
+    if not account or isGuestAccount(account) then
+        return false
+    end
+
+    local accountName = getAccountName(account)
+    for _, groupName in ipairs(groupList) do
+        local aclGroup = aclGetGroup(groupName)
+        if aclGroup and isObjectInACLGroup("user." .. accountName, aclGroup) then
+            return true
+        end
+    end
+    return false
+end
+
 function MtaRaceIntegrations.notify(player, message, msgType)
     if not isElement(player) then
         return
@@ -17,7 +37,7 @@ function MtaRaceIntegrations.notify(player, message, msgType)
         return
     end
 
-    outputChatBox(MtaRaceConfig.ChatTag .. cleanText, player, 255, 255, 255, true)
+    outputChatBox(Config.General.chatTag .. cleanText, player, 255, 255, 255, true)
 end
 
 function MtaRaceIntegrations.isAuthorizedBuilder(player)
@@ -26,23 +46,11 @@ function MtaRaceIntegrations.isAuthorizedBuilder(player)
     end
 
     local adminLevel = tonumber(getElementData(player, "acc:admin")) or 0
-    if adminLevel >= MtaRaceConfig.BuilderAuth.minAdminLevel then
+    if adminLevel >= Config.Builder.minAdminLevel then
         return true
     end
 
-    local account = getPlayerAccount(player)
-    if not account or isGuestAccount(account) then
-        return false
-    end
-
-    local accountName = getAccountName(account)
-    for _, groupName in ipairs(MtaRaceConfig.BuilderAuth.aclGroups) do
-        local aclGroup = aclGetGroup(groupName)
-        if aclGroup and isObjectInACLGroup("user." .. accountName, aclGroup) then
-            return true
-        end
-    end
-    return false
+    return isPlayerInAclGroups(player, Config.Builder.aclGroups)
 end
 
 function MtaRaceIntegrations.isPoliceOnDuty(player)
@@ -55,23 +63,11 @@ function MtaRaceIntegrations.isPoliceOnDuty(player)
     end
 
     local dutyFaction = tonumber(getElementData(player, "char:dutyfaction"))
-    if dutyFaction and MtaRaceConfig.Police.extraPoliceFactions[dutyFaction] then
+    if dutyFaction and Config.Police.extraPoliceFactions[dutyFaction] then
         return true
     end
 
-    local account = getPlayerAccount(player)
-    if not account or isGuestAccount(account) then
-        return false
-    end
-
-    local accountName = getAccountName(account)
-    for _, groupName in ipairs(MtaRaceConfig.Police.policeAclGroups) do
-        local aclGroup = aclGetGroup(groupName)
-        if aclGroup and isObjectInACLGroup("user." .. accountName, aclGroup) then
-            return true
-        end
-    end
-    return false
+    return isPlayerInAclGroups(player, Config.Police.policeAclGroups)
 end
 
 function MtaRaceIntegrations.getVehicleDisplayName(model)
@@ -122,7 +118,7 @@ function MtaRaceIntegrations.getBalance(player, currency)
         if not isResourceRunning("spc_items") then
             return 0
         end
-        return tonumber(exports.spc_items:getPlayerItemCount(player, MtaRaceConfig.Currency.dirtyItemId)) or 0
+        return tonumber(exports.spc_items:getPlayerItemCount(player, Config.Currency.dirtyItemId)) or 0
     end
 
     return tonumber(getElementData(player, "char:money")) or 0
@@ -141,7 +137,7 @@ function MtaRaceIntegrations.debitMoney(player, amount, currency, reason)
         if not isResourceRunning("spc_items") then
             return false
         end
-        local removed = exports.spc_items:takePlayerItemAmount(player, MtaRaceConfig.Currency.dirtyItemId, value)
+        local removed = exports.spc_items:takePlayerItemAmount(player, Config.Currency.dirtyItemId, value)
         if removed then
             MtaRaceIntegrations.logTransaction(player, "race_dirty_spend", value, reason)
         end
@@ -168,7 +164,7 @@ function MtaRaceIntegrations.creditMoney(player, amount, currency, reason)
         if not isResourceRunning("spc_items") then
             return false
         end
-        local given = exports.spc_items:giveItem(player, MtaRaceConfig.Currency.dirtyItemId, 1, value, 0, true)
+        local given = exports.spc_items:giveItem(player, Config.Currency.dirtyItemId, 1, value, 0, true)
         if given then
             MtaRaceIntegrations.logTransaction(player, "race_dirty_earn", value, reason)
         end
@@ -220,5 +216,5 @@ function MtaRaceIntegrations.alertPoliceUnit(policePlayer, sampleRacer, circuitN
         zoneName, cityName, circuitName, racerCount
     )
     MtaRaceIntegrations.notify(policePlayer, msg, "warning")
-    outputChatBox("#FF4123[CENTRAL 190]#FFFFFF " .. msg, policePlayer, 255, 255, 255, true)
+    outputChatBox("#D9482F[CENTRAL 190]#ECE8DC " .. msg, policePlayer, 255, 255, 255, true)
 end

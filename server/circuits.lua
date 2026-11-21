@@ -89,11 +89,13 @@ local function buildAutoAlignedGrid(checkpoints, maxSlots)
     if not first then
         return {}
     end
+
     local second = checkpoints[2]
     local rot = 0
     if second then
         rot = (math.deg(math.atan2(-(second.x - first.x), second.y - first.y)) + 360) % 360
     end
+
     local rad = math.rad(rot)
     local fwdX, fwdY = -math.sin(rad), math.cos(rad)
     local rightX, rightY = math.cos(rad), math.sin(rad)
@@ -120,66 +122,113 @@ local function buildAutoAlignedGrid(checkpoints, maxSlots)
     return grid
 end
 
-local function seedStarterCircuitsIfEmpty(onReady)
-    MtaRaceDB.query(function(rows)
-        local systemTracksList = {}
-        local systemTracksByName = {}
-        local hasAnyRow = rows and #rows > 0
+local function collectSystemTracks(rows)
+    local list = {}
+    local byName = {}
+    if not rows or #rows == 0 then
+        return list, byName, false
+    end
 
-        if hasAnyRow then
-            for _, row in ipairs(rows) do
-                local hydrated = hydrateCircuitRow(row)
-                circuitsCache[hydrated.id] = hydrated
-                if hydrated.creatorCharId == 0 then
-                    table.insert(systemTracksList, hydrated)
-                    systemTracksByName[hydrated.name] = hydrated
-                end
+    for _, row in ipairs(rows) do
+        local hydrated = hydrateCircuitRow(row)
+        circuitsCache[hydrated.id] = hydrated
+        if hydrated.creatorCharId == 0 then
+            table.insert(list, hydrated)
+            byName[hydrated.name] = hydrated
+        end
+    end
+
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return list, byName, true
+end
+
+local function assignStarterSlots(systemTracksList, systemTracksByName)
+    local usedSystemIds = {}
+    local assignments = {}
+
+    for idx, starter in ipairs(Config.StarterCircuits) do
+        local match = systemTracksByName[starter.name]
+        if match and not usedSystemIds[match.id] then
+            assignments[idx] = match
+            usedSystemIds[match.id] = true
+        end
+    end
+
+    local cursor = 1
+    for idx in ipairs(Config.StarterCircuits) do
+        if not assignments[idx] then
+            while cursor <= #systemTracksList and usedSystemIds[systemTracksList[cursor].id] do
+                cursor = cursor + 1
+            end
+            if cursor <= #systemTracksList then
+                local slotTrack = systemTracksList[cursor]
+                assignments[idx] = slotTrack
+                usedSystemIds[slotTrack.id] = true
+                cursor = cursor + 1
             end
         end
+    end
 
-        table.sort(systemTracksList, function(a, b) return a.id < b.id end)
+    return assignments, usedSystemIds
+end
 
+local function deactivateOrphanSystemTracks(systemTracksList, usedSystemIds)
+    for _, sysTrack in ipairs(systemTracksList) do
+        if not usedSystemIds[sysTrack.id] and sysTrack.isActive then
+            sysTrack.isActive = false
+            MtaRaceDB.exec("UPDATE mta_race_circuits SET is_active = 0 WHERE id = ?", sysTrack.id)
+        end
+    end
+end
+
+local function upsertStarterCircuit(starter, existing, onAsyncInsertDone)
+    local laps = starter.laps or 1
+    local distKm = MtaRaceUtils.calculatePathDistanceKm(starter.checkpoints, starter.mode == "circuit") * laps
+    local minPlayers = starter.minPlayers or Config.Race.defaultMinPlayers
+    local maxPlayers = starter.maxPlayers or Config.Race.defaultMaxPlayers
+    local cpJson = toJSON(starter.checkpoints)
+    local gridJson = toJSON(starter.startGrid)
+
+    if existing then
+        MtaRaceDB.exec([[
+            UPDATE mta_race_circuits
+            SET name = ?, description = ?, mode = ?, laps = ?, time_limit_sec = ?, min_players = ?, max_players = ?,
+                entry_fee = ?, entry_currency = ?, payout_currency = ?, checkpoints_json = ?, start_grid_json = ?,
+                distance_km = ?, is_active = 1
+            WHERE id = ?
+        ]], starter.name, starter.description, starter.mode, laps, starter.timeLimitSec,
+            minPlayers, maxPlayers, starter.entryFee, starter.entryCurrency, starter.payoutCurrency,
+            cpJson, gridJson, distKm, existing.id)
+        circuitsCache[existing.id] = buildStarterCircuitTable(existing.id, starter, distKm)
+        return false
+    end
+
+    MtaRaceDB.insertAsync(function(ok, insertId)
+        if ok and insertId then
+            circuitsCache[insertId] = buildStarterCircuitTable(insertId, starter, distKm)
+        end
+        onAsyncInsertDone()
+    end, [[
+        INSERT INTO mta_race_circuits
+        (name, description, mode, laps, time_limit_sec, min_players, max_players, entry_fee, entry_currency, payout_currency, checkpoints_json, start_grid_json, distance_km, creator_char_id, creator_name, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'Sistema', 1)
+    ]], starter.name, starter.description, starter.mode, laps, starter.timeLimitSec,
+        minPlayers, maxPlayers, starter.entryFee, starter.entryCurrency, starter.payoutCurrency,
+        cpJson, gridJson, distKm)
+    return true
+end
+
+local function seedStarterCircuitsIfEmpty(onReady)
+    MtaRaceDB.query(function(rows)
+        local systemTracksList, systemTracksByName, hasAnyRow = collectSystemTracks(rows)
         local shouldSync = (not hasAnyRow) or Config.Race.syncStarterCircuitsOnStart
         if not shouldSync then
             if onReady then onReady() end
             return
         end
 
-        local usedSystemIds = {}
-        local starterAssignments = {}
-
-        -- Pass 1: exact name match
-        for idx, starter in ipairs(Config.StarterCircuits) do
-            local match = systemTracksByName[starter.name]
-            if match and not usedSystemIds[match.id] then
-                starterAssignments[idx] = match
-                usedSystemIds[match.id] = true
-            end
-        end
-
-        -- Pass 2: reuse remaining system circuit rows in ID order so broken starter tracks are upgraded in-place
-        local slotCursor = 1
-        for idx, _ in ipairs(Config.StarterCircuits) do
-            if not starterAssignments[idx] then
-                while slotCursor <= #systemTracksList and usedSystemIds[systemTracksList[slotCursor].id] do
-                    slotCursor = slotCursor + 1
-                end
-                if slotCursor <= #systemTracksList then
-                    local slotTrack = systemTracksList[slotCursor]
-                    starterAssignments[idx] = slotTrack
-                    usedSystemIds[slotTrack.id] = true
-                    slotCursor = slotCursor + 1
-                end
-            end
-        end
-
-        -- Deactivate any extra old system tracks not assigned to the current StarterCircuits catalog
-        for _, sysTrack in ipairs(systemTracksList) do
-            if not usedSystemIds[sysTrack.id] and sysTrack.isActive then
-                sysTrack.isActive = false
-                MtaRaceDB.exec("UPDATE mta_race_circuits SET is_active = 0 WHERE id = ?", sysTrack.id)
-            end
-        end
+        local assignments, usedSystemIds = assignStarterSlots(systemTracksList, systemTracksByName)
+        deactivateOrphanSystemTracks(systemTracksList, usedSystemIds)
 
         local pendingInserts = 0
         local function checkDone()
@@ -189,45 +238,70 @@ local function seedStarterCircuitsIfEmpty(onReady)
         end
 
         for idx, starter in ipairs(Config.StarterCircuits) do
-            local laps = starter.laps or 1
-            local distKm = MtaRaceUtils.calculatePathDistanceKm(starter.checkpoints, starter.mode == "circuit") * laps
-            local existing = starterAssignments[idx]
-
-            if existing then
-                MtaRaceDB.exec([[
-                    UPDATE mta_race_circuits
-                    SET name = ?, description = ?, mode = ?, laps = ?, time_limit_sec = ?, min_players = ?, max_players = ?,
-                        entry_fee = ?, entry_currency = ?, payout_currency = ?, checkpoints_json = ?, start_grid_json = ?,
-                        distance_km = ?, is_active = 1
-                    WHERE id = ?
-                ]], starter.name, starter.description, starter.mode, laps, starter.timeLimitSec,
-                    starter.minPlayers or Config.Race.defaultMinPlayers,
-                    starter.maxPlayers or Config.Race.defaultMaxPlayers,
-                    starter.entryFee, starter.entryCurrency, starter.payoutCurrency,
-                    toJSON(starter.checkpoints), toJSON(starter.startGrid), distKm, existing.id)
-                circuitsCache[existing.id] = buildStarterCircuitTable(existing.id, starter, distKm)
-            else
+            local queuedInsert = upsertStarterCircuit(starter, assignments[idx], function()
+                pendingInserts = pendingInserts - 1
+                checkDone()
+            end)
+            if queuedInsert then
                 pendingInserts = pendingInserts + 1
-                MtaRaceDB.insertAsync(function(ok, insertId)
-                    if ok and insertId then
-                        circuitsCache[insertId] = buildStarterCircuitTable(insertId, starter, distKm)
-                    end
-                    pendingInserts = pendingInserts - 1
-                    checkDone()
-                end, [[
-                    INSERT INTO mta_race_circuits
-                    (name, description, mode, laps, time_limit_sec, min_players, max_players, entry_fee, entry_currency, payout_currency, checkpoints_json, start_grid_json, distance_km, creator_char_id, creator_name, is_active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'Sistema', 1)
-                ]], starter.name, starter.description, starter.mode, laps, starter.timeLimitSec,
-                    starter.minPlayers or Config.Race.defaultMinPlayers,
-                    starter.maxPlayers or Config.Race.defaultMaxPlayers,
-                    starter.entryFee, starter.entryCurrency, starter.payoutCurrency,
-                    toJSON(starter.checkpoints), toJSON(starter.startGrid), distKm)
             end
         end
 
         checkDone()
     end, "SELECT * FROM mta_race_circuits ORDER BY id ASC")
+end
+
+local function normalizeCircuitPayload(payload)
+    if type(payload) ~= "table" then
+        return nil, "Dados do circuito inválidos."
+    end
+
+    local raceCfg = Config.Race
+    local currencyCfg = Config.Currency
+    local name = MtaRaceUtils.stripColorCodes(tostring(payload.name or "")):sub(1, raceCfg.maxCircuitNameLength)
+    if #name < raceCfg.minCircuitNameLength then
+        return nil, string.format("O nome do circuito deve ter pelo menos %d caracteres.", raceCfg.minCircuitNameLength)
+    end
+
+    local mode = payload.mode == "circuit" and "circuit" or "sprint"
+    local checkpoints = sanitizePointsList(payload.checkpoints, false)
+    local minCps = mode == "circuit" and raceCfg.minCheckpointsCircuit or raceCfg.minCheckpointsSprint
+    if #checkpoints < minCps then
+        return nil, string.format("Modo %s exige pelo menos %d checkpoints.", mode, minCps)
+    end
+
+    local startGrid = sanitizePointsList(payload.startGrid, true)
+    if #startGrid == 0 then
+        startGrid = buildAutoAlignedGrid(checkpoints, payload.maxPlayers)
+    end
+
+    local laps = mode == "circuit"
+        and MtaRaceUtils.sanitizeNumber(payload.laps, raceCfg.minLaps, raceCfg.maxLaps, raceCfg.defaultLaps)
+        or 1
+    local timeLimitSec = MtaRaceUtils.sanitizeNumber(payload.timeLimitSec, raceCfg.minTimeLimitSec, raceCfg.maxTimeLimitSec, raceCfg.defaultTimeLimitSec)
+    local minPlayers = MtaRaceUtils.sanitizeNumber(payload.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)
+    local maxPlayers = MtaRaceUtils.sanitizeNumber(payload.maxPlayers, minPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMaxPlayers)
+    local entryFee = MtaRaceUtils.sanitizeNumber(payload.entryFee, currencyCfg.minEntryFee, currencyCfg.maxEntryFee, currencyCfg.defaultEntryFee)
+    local entryCurrency = payload.entryCurrency == "dirty" and "dirty" or (payload.entryCurrency == "clean" and "clean" or currencyCfg.defaultEntryCurrency)
+    local payoutCurrency = payload.payoutCurrency == "clean" and "clean" or (payload.payoutCurrency == "dirty" and "dirty" or currencyCfg.defaultPayoutCurrency)
+    local description = MtaRaceUtils.stripColorCodes(tostring(payload.description or "")):sub(1, raceCfg.maxDescriptionLength)
+    local distanceKm = MtaRaceUtils.calculatePathDistanceKm(checkpoints, mode == "circuit") * laps
+
+    return {
+        name = name,
+        description = description,
+        mode = mode,
+        laps = laps,
+        timeLimitSec = timeLimitSec,
+        minPlayers = minPlayers,
+        maxPlayers = maxPlayers,
+        entryFee = entryFee,
+        entryCurrency = entryCurrency,
+        payoutCurrency = payoutCurrency,
+        checkpoints = checkpoints,
+        startGrid = startGrid,
+        distanceKm = distanceKm,
+    }
 end
 
 function MtaRaceCircuits.loadAll(onReady)
@@ -264,43 +338,12 @@ function MtaRaceCircuits.createCircuit(player, payload, callback)
         callback(false, "Você não tem permissão para criar circuitos.")
         return
     end
-    if type(payload) ~= "table" then
-        callback(false, "Dados do circuito inválidos.")
+
+    local data, err = normalizeCircuitPayload(payload)
+    if not data then
+        callback(false, err)
         return
     end
-
-    local raceCfg = Config.Race
-    local currencyCfg = Config.Currency
-    local name = MtaRaceUtils.stripColorCodes(tostring(payload.name or "")):sub(1, raceCfg.maxCircuitNameLength)
-    if #name < raceCfg.minCircuitNameLength then
-        callback(false, string.format("O nome do circuito deve ter pelo menos %d caracteres.", raceCfg.minCircuitNameLength))
-        return
-    end
-
-    local mode = payload.mode == "circuit" and "circuit" or "sprint"
-    local checkpoints = sanitizePointsList(payload.checkpoints, false)
-    local minCps = mode == "circuit" and raceCfg.minCheckpointsCircuit or raceCfg.minCheckpointsSprint
-    if #checkpoints < minCps then
-        callback(false, string.format("Modo %s exige pelo menos %d checkpoints.", mode, minCps))
-        return
-    end
-
-    local startGrid = sanitizePointsList(payload.startGrid, true)
-    if #startGrid == 0 then
-        startGrid = buildAutoAlignedGrid(checkpoints, payload.maxPlayers)
-    end
-
-    local laps = mode == "circuit"
-        and MtaRaceUtils.sanitizeNumber(payload.laps, raceCfg.minLaps, raceCfg.maxLaps, raceCfg.defaultLaps)
-        or 1
-    local timeLimitSec = MtaRaceUtils.sanitizeNumber(payload.timeLimitSec, raceCfg.minTimeLimitSec, raceCfg.maxTimeLimitSec, raceCfg.defaultTimeLimitSec)
-    local minPlayers = MtaRaceUtils.sanitizeNumber(payload.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)
-    local maxPlayers = MtaRaceUtils.sanitizeNumber(payload.maxPlayers, minPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMaxPlayers)
-    local entryFee = MtaRaceUtils.sanitizeNumber(payload.entryFee, currencyCfg.minEntryFee, currencyCfg.maxEntryFee, currencyCfg.defaultEntryFee)
-    local entryCurrency = payload.entryCurrency == "dirty" and "dirty" or (payload.entryCurrency == "clean" and "clean" or currencyCfg.defaultEntryCurrency)
-    local payoutCurrency = payload.payoutCurrency == "clean" and "clean" or (payload.payoutCurrency == "dirty" and "dirty" or currencyCfg.defaultPayoutCurrency)
-    local description = MtaRaceUtils.stripColorCodes(tostring(payload.description or "")):sub(1, raceCfg.maxDescriptionLength)
-    local distanceKm = MtaRaceUtils.calculatePathDistanceKm(checkpoints, mode == "circuit") * laps
 
     local charId = tonumber(getElementData(player, "char:id")) or 0
     local creatorName = MtaRaceUtils.stripColorCodes(getPlayerName(player))
@@ -313,20 +356,20 @@ function MtaRaceCircuits.createCircuit(player, payload, callback)
 
         local created = {
             id = insertId,
-            name = name,
-            description = description,
-            mode = mode,
-            laps = laps,
-            timeLimitSec = timeLimitSec,
-            minPlayers = minPlayers,
-            effectiveMinPlayers = MtaRaceUtils.getEffectiveMinPlayers({ minPlayers = minPlayers }),
-            maxPlayers = maxPlayers,
-            entryFee = entryFee,
-            entryCurrency = entryCurrency,
-            payoutCurrency = payoutCurrency,
-            checkpoints = checkpoints,
-            startGrid = startGrid,
-            distanceKm = distanceKm,
+            name = data.name,
+            description = data.description,
+            mode = data.mode,
+            laps = data.laps,
+            timeLimitSec = data.timeLimitSec,
+            minPlayers = data.minPlayers,
+            effectiveMinPlayers = MtaRaceUtils.getEffectiveMinPlayers({ minPlayers = data.minPlayers }),
+            maxPlayers = data.maxPlayers,
+            entryFee = data.entryFee,
+            entryCurrency = data.entryCurrency,
+            payoutCurrency = data.payoutCurrency,
+            checkpoints = data.checkpoints,
+            startGrid = data.startGrid,
+            distanceKm = data.distanceKm,
             creatorCharId = charId,
             creatorName = creatorName,
             isActive = true,
@@ -337,8 +380,9 @@ function MtaRaceCircuits.createCircuit(player, payload, callback)
         INSERT INTO mta_race_circuits
         (name, description, mode, laps, time_limit_sec, min_players, max_players, entry_fee, entry_currency, payout_currency, checkpoints_json, start_grid_json, distance_km, creator_char_id, creator_name, is_active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-    ]], name, description, mode, laps, timeLimitSec, minPlayers, maxPlayers, entryFee, entryCurrency, payoutCurrency,
-        toJSON(checkpoints), toJSON(startGrid), distanceKm, charId, creatorName)
+    ]], data.name, data.description, data.mode, data.laps, data.timeLimitSec, data.minPlayers, data.maxPlayers,
+        data.entryFee, data.entryCurrency, data.payoutCurrency, toJSON(data.checkpoints), toJSON(data.startGrid),
+        data.distanceKm, charId, creatorName)
 end
 
 function MtaRaceCircuits.toggleActive(player, circuitId, isActive)
