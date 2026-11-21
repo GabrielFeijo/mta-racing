@@ -1,0 +1,346 @@
+MtaRaceDB = {}
+
+local connection = nil
+
+local SCHEMA_QUERIES = {
+    [[
+        CREATE TABLE IF NOT EXISTS mta_race_circuits (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(80) NOT NULL,
+            description VARCHAR(255) DEFAULT '',
+            mode ENUM('circuit', 'sprint') NOT NULL DEFAULT 'sprint',
+            laps TINYINT UNSIGNED NOT NULL DEFAULT 1,
+            time_limit_sec INT UNSIGNED NOT NULL DEFAULT 180,
+            min_players TINYINT UNSIGNED NOT NULL DEFAULT 2,
+            max_players TINYINT UNSIGNED NOT NULL DEFAULT 8,
+            entry_fee INT UNSIGNED NOT NULL DEFAULT 5000,
+            entry_currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'clean',
+            payout_currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'dirty',
+            checkpoints_json LONGTEXT NOT NULL,
+            start_grid_json LONGTEXT NOT NULL,
+            distance_km DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+            creator_char_id INT NOT NULL DEFAULT 0,
+            creator_name VARCHAR(64) NOT NULL DEFAULT 'Sistema',
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_mta_circuits_active (is_active)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]],
+    [[
+        CREATE TABLE IF NOT EXISTS mta_race_runs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            circuit_id INT NOT NULL,
+            host_char_id INT NOT NULL,
+            host_name VARCHAR(64) NOT NULL,
+            status ENUM('lobby', 'countdown', 'running', 'finished', 'cancelled') NOT NULL DEFAULT 'lobby',
+            entry_fee INT UNSIGNED NOT NULL DEFAULT 0,
+            entry_currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'clean',
+            payout_currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'dirty',
+            total_pot INT UNSIGNED NOT NULL DEFAULT 0,
+            house_fee INT UNSIGNED NOT NULL DEFAULT 0,
+            police_alerted TINYINT(1) NOT NULL DEFAULT 0,
+            started_at DATETIME NULL,
+            ended_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_mta_runs_circuit (circuit_id),
+            INDEX idx_mta_runs_status (status, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]],
+    [[
+        CREATE TABLE IF NOT EXISTS mta_race_results (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            run_id INT NOT NULL,
+            circuit_id INT NOT NULL,
+            char_id INT NOT NULL,
+            player_name VARCHAR(64) NOT NULL,
+            vehicle_model INT NOT NULL DEFAULT 0,
+            vehicle_name VARCHAR(64) NOT NULL DEFAULT 'Desconhecido',
+            position TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            status ENUM('finished', 'dnf_timeout', 'dnf_exploded', 'dnf_abandoned', 'dnf_arrested') NOT NULL DEFAULT 'finished',
+            finish_time_ms INT UNSIGNED NOT NULL DEFAULT 0,
+            best_lap_ms INT UNSIGNED NOT NULL DEFAULT 0,
+            top_speed_kmh DECIMAL(6,1) NOT NULL DEFAULT 0.0,
+            wear_engine DECIMAL(5,1) NOT NULL DEFAULT 0.0,
+            wear_brakes DECIMAL(5,1) NOT NULL DEFAULT 0.0,
+            wear_tires DECIMAL(5,1) NOT NULL DEFAULT 0.0,
+            prize_won INT UNSIGNED NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_mta_results_run (run_id),
+            INDEX idx_mta_results_circuit_time (circuit_id, status, finish_time_ms),
+            INDEX idx_mta_results_char (char_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]],
+    [[
+        CREATE TABLE IF NOT EXISTS mta_race_bets (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            run_id INT NOT NULL,
+            bettor_char_id INT NOT NULL,
+            bettor_name VARCHAR(64) NOT NULL,
+            target_char_id INT NOT NULL,
+            target_name VARCHAR(64) NOT NULL,
+            amount INT UNSIGNED NOT NULL DEFAULT 0,
+            currency ENUM('clean', 'dirty') NOT NULL DEFAULT 'clean',
+            payout INT UNSIGNED NOT NULL DEFAULT 0,
+            status ENUM('pending', 'won', 'lost', 'refunded') NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_mta_bets_run (run_id),
+            INDEX idx_mta_bets_bettor (bettor_char_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]]
+}
+
+function MtaRaceDB.init()
+    local mysqlRes = getResourceFromName("spc_mysql")
+    if not mysqlRes or getResourceState(mysqlRes) ~= "running" then
+        outputDebugString("[mta_racing] Resource spc_mysql não está ativo.", 1)
+        return false
+    end
+
+    connection = exports.spc_mysql:getConnection()
+    if not connection then
+        outputDebugString("[mta_racing] Falha ao obter conexão MySQL de spc_mysql.", 1)
+        return false
+    end
+
+    for _, sql in ipairs(SCHEMA_QUERIES) do
+        dbExec(connection, sql)
+    end
+    return true
+end
+
+function MtaRaceDB.isReady()
+    return connection ~= nil
+end
+
+function MtaRaceDB.query(callback, sql, ...)
+    if not connection then
+        if callback then
+            callback(nil)
+        end
+        return false
+    end
+
+    return dbQuery(function(qh)
+        local rows, numRows, lastInsertId = dbPoll(qh, 0)
+        if callback then
+            callback(rows, numRows, lastInsertId)
+        end
+    end, connection, sql, ...)
+end
+
+function MtaRaceDB.exec(sql, ...)
+    if not connection then
+        return false
+    end
+    return dbExec(connection, sql, ...)
+end
+
+function MtaRaceDB.insertAsync(callback, sql, ...)
+    if not connection then
+        if callback then
+            callback(false, nil)
+        end
+        return false
+    end
+
+    return dbQuery(function(qh)
+        local _, _, insertId = dbPoll(qh, 0)
+        if callback then
+            callback(insertId ~= nil, insertId)
+        end
+    end, connection, sql, ...)
+end
+
+function MtaRaceDB.fetchRecentRuns(limitCount, callback)
+    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 50, 20)
+    local sql = [[
+        SELECT
+            r.id,
+            r.circuit_id,
+            c.name AS circuit_name,
+            c.mode AS circuit_mode,
+            r.host_name,
+            r.status,
+            r.entry_fee,
+            r.entry_currency,
+            r.payout_currency,
+            r.total_pot,
+            r.house_fee,
+            r.police_alerted,
+            DATE_FORMAT(r.started_at, '%Y-%m-%d %H:%i:%s') AS started_at,
+            DATE_FORMAT(r.ended_at, '%Y-%m-%d %H:%i:%s') AS ended_at,
+            (
+                SELECT res.player_name
+                FROM mta_race_results res
+                WHERE res.run_id = r.id AND res.status = 'finished'
+                ORDER BY res.position ASC
+                LIMIT 1
+            ) AS winner_name,
+            (
+                SELECT res.finish_time_ms
+                FROM mta_race_results res
+                WHERE res.run_id = r.id AND res.status = 'finished'
+                ORDER BY res.position ASC
+                LIMIT 1
+            ) AS winner_time_ms,
+            (
+                SELECT COUNT(*)
+                FROM mta_race_results res
+                WHERE res.run_id = r.id
+            ) AS participant_count
+        FROM mta_race_runs r
+        INNER JOIN mta_race_circuits c ON c.id = r.circuit_id
+        WHERE r.status IN ('finished', 'cancelled')
+        ORDER BY r.id DESC
+        LIMIT ?
+    ]]
+
+    MtaRaceDB.query(function(rows)
+        callback(rows or {})
+    end, sql, safeLimit)
+end
+
+function MtaRaceDB.fetchRecentPlacements(limitCount, callback)
+    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 50, 25)
+    local sql = [[
+        SELECT
+            res.id,
+            res.run_id,
+            res.circuit_id,
+            c.name AS circuit_name,
+            res.char_id,
+            res.player_name,
+            res.vehicle_model,
+            res.vehicle_name,
+            res.position,
+            res.status,
+            res.finish_time_ms,
+            res.best_lap_ms,
+            res.top_speed_kmh,
+            res.wear_engine,
+            res.wear_brakes,
+            res.wear_tires,
+            res.prize_won,
+            DATE_FORMAT(res.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+        FROM mta_race_results res
+        INNER JOIN mta_race_circuits c ON c.id = res.circuit_id
+        ORDER BY res.id DESC
+        LIMIT ?
+    ]]
+
+    MtaRaceDB.query(function(rows)
+        callback(rows or {})
+    end, sql, safeLimit)
+end
+
+function MtaRaceDB.fetchTopRacers(limitCount, callback)
+    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 50, 15)
+    local sql = [[
+        SELECT
+            char_id,
+            MAX(player_name) AS player_name,
+            COUNT(*) AS total_races,
+            SUM(CASE WHEN status = 'finished' AND position = 1 THEN 1 ELSE 0 END) AS wins,
+            SUM(CASE WHEN status = 'finished' AND position <= 3 THEN 1 ELSE 0 END) AS podiums,
+            SUM(CASE WHEN status IN ('dnf_exploded', 'dnf_timeout', 'dnf_abandoned', 'dnf_arrested') THEN 1 ELSE 0 END) AS dnfs,
+            COALESCE(MAX(top_speed_kmh), 0) AS max_speed_kmh,
+            COALESCE(SUM(prize_won), 0) AS total_prize
+        FROM mta_race_results
+        GROUP BY char_id
+        ORDER BY wins DESC, podiums DESC, total_prize DESC
+        LIMIT ?
+    ]]
+
+    MtaRaceDB.query(function(rows)
+        callback(rows or {})
+    end, sql, safeLimit)
+end
+
+function MtaRaceDB.fetchTrackRecords(limitCount, callback)
+    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 50, 20)
+    local sql = [[
+        SELECT
+            res.circuit_id,
+            c.name AS circuit_name,
+            c.mode AS circuit_mode,
+            res.char_id,
+            res.player_name,
+            res.vehicle_name,
+            res.finish_time_ms,
+            res.top_speed_kmh,
+            DATE_FORMAT(res.created_at, '%Y-%m-%d %H:%i:%s') AS achieved_at
+        FROM mta_race_results res
+        INNER JOIN mta_race_circuits c ON c.id = res.circuit_id
+        WHERE res.status = 'finished' AND res.finish_time_ms > 0
+        ORDER BY res.finish_time_ms ASC
+        LIMIT ?
+    ]]
+
+    MtaRaceDB.query(function(rows)
+        callback(rows or {})
+    end, sql, safeLimit)
+end
+
+function MtaRaceDB.fetchRunDetails(runId, callback)
+    local targetRunId = tonumber(runId)
+    if not targetRunId then
+        callback(nil)
+        return
+    end
+
+    local runSql = [[
+        SELECT
+            r.id,
+            r.circuit_id,
+            c.name AS circuit_name,
+            c.mode AS circuit_mode,
+            c.laps,
+            c.time_limit_sec,
+            c.distance_km,
+            r.host_name,
+            r.status,
+            r.entry_fee,
+            r.entry_currency,
+            r.payout_currency,
+            r.total_pot,
+            r.house_fee,
+            r.police_alerted,
+            DATE_FORMAT(r.started_at, '%Y-%m-%d %H:%i:%s') AS started_at,
+            DATE_FORMAT(r.ended_at, '%Y-%m-%d %H:%i:%s') AS ended_at
+        FROM mta_race_runs r
+        INNER JOIN mta_race_circuits c ON c.id = r.circuit_id
+        WHERE r.id = ?
+        LIMIT 1
+    ]]
+
+    MtaRaceDB.query(function(runRows)
+        if not runRows or #runRows == 0 then
+            callback(nil)
+            return
+        end
+
+        local runInfo = runRows[1]
+        MtaRaceDB.query(function(resultRows)
+            MtaRaceDB.query(function(betRows)
+                callback({
+                    run = runInfo,
+                    results = resultRows or {},
+                    bets = betRows or {},
+                })
+            end, [[
+                SELECT bettor_name, target_name, amount, currency, payout, status
+                FROM mta_race_bets
+                WHERE run_id = ?
+                ORDER BY amount DESC
+            ]], targetRunId)
+        end, [[
+            SELECT
+                char_id, player_name, vehicle_model, vehicle_name,
+                position, status, finish_time_ms, best_lap_ms, top_speed_kmh,
+                wear_engine, wear_brakes, wear_tires, prize_won
+            FROM mta_race_results
+            WHERE run_id = ?
+            ORDER BY (position = 0) ASC, position ASC, finish_time_ms ASC
+        ]], targetRunId)
+    end, runSql, targetRunId)
+end
