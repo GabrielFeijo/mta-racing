@@ -84,8 +84,45 @@ local function buildStarterCircuitTable(id, starter, distKm)
     return circuit
 end
 
+local function buildAutoAlignedGrid(checkpoints, maxSlots)
+    local first = checkpoints[1]
+    if not first then
+        return {}
+    end
+    local second = checkpoints[2]
+    local rot = 0
+    if second then
+        rot = (math.deg(math.atan2(-(second.x - first.x), second.y - first.y)) + 360) % 360
+    end
+    local rad = math.rad(rot)
+    local fwdX, fwdY = -math.sin(rad), math.cos(rad)
+    local rightX, rightY = math.cos(rad), math.sin(rad)
+    local sideOffset = 1.55
+    local rowSpacing = Config.Race.gridSpacingRow or 6.5
+    local leadBack = 14.0
+    local count = tonumber(maxSlots) or Config.Race.defaultMaxPlayers or 8
+    local grid = {}
+
+    for idx = 1, count do
+        local row = math.floor((idx - 1) / 2)
+        local colSign = (idx % 2 == 1) and -1 or 1
+        local back = leadBack + (row * rowSpacing)
+        local gx = math.floor((first.x - fwdX * back + rightX * (colSign * sideOffset)) * 100 + 0.5) / 100
+        local gy = math.floor((first.y - fwdY * back + rightY * (colSign * sideOffset)) * 100 + 0.5) / 100
+        local gz = math.floor(first.z * 100 + 0.5) / 100
+        table.insert(grid, {
+            x = gx,
+            y = gy,
+            z = gz,
+            rot = math.floor(rot * 10 + 0.5) / 10,
+        })
+    end
+    return grid
+end
+
 local function seedStarterCircuitsIfEmpty(onReady)
     MtaRaceDB.query(function(rows)
+        local systemTracksList = {}
         local systemTracksByName = {}
         local hasAnyRow = rows and #rows > 0
 
@@ -94,10 +131,13 @@ local function seedStarterCircuitsIfEmpty(onReady)
                 local hydrated = hydrateCircuitRow(row)
                 circuitsCache[hydrated.id] = hydrated
                 if hydrated.creatorCharId == 0 then
+                    table.insert(systemTracksList, hydrated)
                     systemTracksByName[hydrated.name] = hydrated
                 end
             end
         end
+
+        table.sort(systemTracksList, function(a, b) return a.id < b.id end)
 
         local shouldSync = (not hasAnyRow) or Config.Race.syncStarterCircuitsOnStart
         if not shouldSync then
@@ -105,15 +145,39 @@ local function seedStarterCircuitsIfEmpty(onReady)
             return
         end
 
-        local starterSet = {}
-        for _, starter in ipairs(Config.StarterCircuits) do
-            starterSet[starter.name] = true
+        local usedSystemIds = {}
+        local starterAssignments = {}
+
+        -- Pass 1: exact name match
+        for idx, starter in ipairs(Config.StarterCircuits) do
+            local match = systemTracksByName[starter.name]
+            if match and not usedSystemIds[match.id] then
+                starterAssignments[idx] = match
+                usedSystemIds[match.id] = true
+            end
         end
 
-        for id, circuit in pairs(circuitsCache) do
-            if circuit.creatorCharId == 0 and not starterSet[circuit.name] and circuit.isActive then
-                circuit.isActive = false
-                MtaRaceDB.exec("UPDATE mta_race_circuits SET is_active = 0 WHERE id = ?", id)
+        -- Pass 2: reuse remaining system circuit rows in ID order so broken starter tracks are upgraded in-place
+        local slotCursor = 1
+        for idx, _ in ipairs(Config.StarterCircuits) do
+            if not starterAssignments[idx] then
+                while slotCursor <= #systemTracksList and usedSystemIds[systemTracksList[slotCursor].id] do
+                    slotCursor = slotCursor + 1
+                end
+                if slotCursor <= #systemTracksList then
+                    local slotTrack = systemTracksList[slotCursor]
+                    starterAssignments[idx] = slotTrack
+                    usedSystemIds[slotTrack.id] = true
+                    slotCursor = slotCursor + 1
+                end
+            end
+        end
+
+        -- Deactivate any extra old system tracks not assigned to the current StarterCircuits catalog
+        for _, sysTrack in ipairs(systemTracksList) do
+            if not usedSystemIds[sysTrack.id] and sysTrack.isActive then
+                sysTrack.isActive = false
+                MtaRaceDB.exec("UPDATE mta_race_circuits SET is_active = 0 WHERE id = ?", sysTrack.id)
             end
         end
 
@@ -124,19 +188,19 @@ local function seedStarterCircuitsIfEmpty(onReady)
             end
         end
 
-        for _, starter in ipairs(Config.StarterCircuits) do
+        for idx, starter in ipairs(Config.StarterCircuits) do
             local laps = starter.laps or 1
             local distKm = MtaRaceUtils.calculatePathDistanceKm(starter.checkpoints, starter.mode == "circuit") * laps
-            local existing = systemTracksByName[starter.name]
+            local existing = starterAssignments[idx]
 
             if existing then
                 MtaRaceDB.exec([[
                     UPDATE mta_race_circuits
-                    SET description = ?, mode = ?, laps = ?, time_limit_sec = ?, min_players = ?, max_players = ?,
+                    SET name = ?, description = ?, mode = ?, laps = ?, time_limit_sec = ?, min_players = ?, max_players = ?,
                         entry_fee = ?, entry_currency = ?, payout_currency = ?, checkpoints_json = ?, start_grid_json = ?,
                         distance_km = ?, is_active = 1
                     WHERE id = ?
-                ]], starter.description, starter.mode, laps, starter.timeLimitSec,
+                ]], starter.name, starter.description, starter.mode, laps, starter.timeLimitSec,
                     starter.minPlayers or Config.Race.defaultMinPlayers,
                     starter.maxPlayers or Config.Race.defaultMaxPlayers,
                     starter.entryFee, starter.entryCurrency, starter.payoutCurrency,
@@ -223,8 +287,7 @@ function MtaRaceCircuits.createCircuit(player, payload, callback)
 
     local startGrid = sanitizePointsList(payload.startGrid, true)
     if #startGrid == 0 then
-        local first = checkpoints[1]
-        startGrid = { { x = first.x, y = first.y, z = first.z, rot = 0 } }
+        startGrid = buildAutoAlignedGrid(checkpoints, payload.maxPlayers)
     end
 
     local laps = mode == "circuit"
