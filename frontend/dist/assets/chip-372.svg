@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#15171a"/>
+      <stop offset="0.25" stop-color="#2b2e33"/>
+      <stop offset="0.55" stop-color="#1c1e22"/>
+      <stop offset="1" stop-color="#0c0d0f"/>
+    </linearGradient>
+    <linearGradient id="shroud" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34373c"/>
+      <stop offset="1" stop-color="#101113"/>
+    </linearGradient>
+    <linearGradient id="pin" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a6a22"/>
+      <stop offset="0.5" stop-color="#e3c566"/>
+      <stop offset="1" stop-color="#8a6a22"/>
+    </linearGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d4c3"/>
+      <stop offset="1" stop-color="#b8b29d"/>
+    </linearGradient>
+    <radialGradient id="led" cx="0.4" cy="0.4" r="0.7">
+      <stop offset="0" stop-color="#ffb4a8"/>
+      <stop offset="0.45" stop-color="#e02b1a"/>
+      <stop offset="1" stop-color="#7a0f06"/>
+    </radialGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="1.5" dy="2.5" stdDeviation="2" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#drop)">
+    <path d="M30 86 H98 L90 120 H38 Z" fill="url(#shroud)" stroke="#050506" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M34 90 H94 L87.5 116 H40.5 Z" fill="#08090a"/>
+    <g fill="url(#pin)">
+      <rect x="39"   y="94" width="4.6" height="7" rx="0.8"/><rect x="45.6" y="94" width="4.6" height="7" rx="0.8"/>
+      <rect x="52.2" y="94" width="4.6" height="7" rx="0.8"/><rect x="58.8" y="94" width="4.6" height="7" rx="0.8"/>
+      <rect x="65.4" y="94" width="4.6" height="7" rx="0.8"/><rect x="72"   y="94" width="4.6" height="7" rx="0.8"/>
+      <rect x="78.6" y="94" width="4.6" height="7" rx="0.8"/><rect x="85.2" y="94" width="4.2" height="7" rx="0.8"/>
+      <rect x="40.5" y="105" width="4.6" height="7" rx="0.8"/><rect x="46.8" y="105" width="4.6" height="7" rx="0.8"/>
+      <rect x="53.1" y="105" width="4.6" height="7" rx="0.8"/><rect x="59.4" y="105" width="4.6" height="7" rx="0.8"/>
+      <rect x="65.7" y="105" width="4.6" height="7" rx="0.8"/><rect x="72"   y="105" width="4.6" height="7" rx="0.8"/>
+      <rect x="78.3" y="105" width="4.6" height="7" rx="0.8"/><rect x="84.6" y="105" width="3.4" height="7" rx="0.8"/>
+    </g>
+    <rect x="38" y="102.2" width="52" height="1.6" fill="#1b1c1f"/>
+
+    <path d="M26 20 Q26 8 38 8 H90 Q102 8 102 20 V80 Q102 90 92 90 H36 Q26 90 26 80 Z"
+          fill="url(#shell)" stroke="#050506" stroke-width="1.5"/>
+    <path d="M30 22 Q30 12 39 12 H66" fill="none" stroke="#5a5e66" stroke-width="1.2" stroke-linecap="round" opacity="0.75"/>
+    <path d="M28 82 H100" stroke="#050506" stroke-width="1.2"/>
+    <path d="M28 83.4 H100" stroke="#3a3d43" stroke-width="0.7"/>
+    <g stroke="#050506" stroke-width="2.2" stroke-linecap="round">
+      <path d="M34 72 H48"/><path d="M34 77 H48"/>
+    </g>
+    <g>
+      <circle cx="36" cy="18" r="2.6" fill="#3b3e44" stroke="#050506" stroke-width="0.8"/>
+      <path d="M34.6 16.8 L37.4 19.2" stroke="#0a0a0b" stroke-width="0.9"/>
+      <circle cx="92" cy="18" r="2.6" fill="#3b3e44" stroke="#050506" stroke-width="0.8"/>
+      <path d="M90.8 19.4 L93.2 16.6" stroke="#0a0a0b" stroke-width="0.9"/>
+    </g>
+    <circle cx="90" cy="76" r="3.6" fill="#050506"/>
+    <circle cx="90" cy="76" r="2.7" fill="url(#led)"/>
+
+    <g transform="rotate(-3 64 46)">
+      <rect x="37" y="28" width="54" height="34" rx="1.5" fill="url(#label)" stroke="#8d8774" stroke-width="0.6"/>
+      <path d="M85 28 H91 V34 Z" fill="#a39d88"/>
+      <rect x="37" y="28" width="54" height="5" fill="#c0392b" opacity="0.9"/>
+      <text x="64" y="32.2" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="4" fill="#f2eee0" text-anchor="middle" letter-spacing="0.6">ECU TUNE</text>
+      <text x="64" y="47" font-family="DejaVu Sans Mono, Courier New, monospace" font-weight="bold" font-size="12" fill="#1a1a1a" text-anchor="middle">#372</text>
+      <text x="64" y="55" font-family="DejaVu Sans Mono, Courier New, monospace" font-size="4" fill="#3a3a3a" text-anchor="middle">OBD-II  RACHA PASS</text>
+      <path d="M41 58 H87" stroke="#1a1a1a" stroke-width="1.2" stroke-dasharray="1 0.8 0.5 0.8 2 0.8 0.6 0.8"/>
+      <path d="M44 30 l3 29 M80 40 l5 7" stroke="#8d8774" stroke-width="0.4" opacity="0.6"/>
+    </g>
+  </g>
+</svg>
