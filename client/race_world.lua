@@ -40,12 +40,12 @@ end
 
 local function syncPrevPositionToVehicle()
     local vehicle = getControlledVehicle()
-    if vehicle then
-        local vx, vy, vz = getElementPosition(vehicle)
-        prevVehiclePos = { x = vx, y = vy, z = vz }
-    else
+    if not vehicle then
         prevVehiclePos = nil
+        return
     end
+    local vx, vy, vz = getElementPosition(vehicle)
+    prevVehiclePos = { x = vx, y = vy, z = vz }
 end
 
 local function computeClientHitRadius(cp, vehicle)
@@ -85,37 +85,72 @@ local function getCheckpointAtStep(stepOffset)
     return cps[targetCp], isFinal
 end
 
+local function updateOrCreateActiveBlip(cp, isFinal, vis, blipDist)
+    local cpColor = isFinal and MtaRaceTheme.color.ok or MtaRaceTheme.color.signal
+    local r, g, b = cpColor[1], cpColor[2], cpColor[3]
+    local blipIcon = isFinal and vis.finishBlipIcon or vis.checkpointBlipIcon
+    local label = isFinal and "Linha de Chegada" or ("Checkpoint " .. currentCp)
+
+    if isElement(activeBlip) then
+        setElementPosition(activeBlip, cp.x, cp.y, cp.z)
+        setBlipIcon(activeBlip, blipIcon)
+        setBlipColor(activeBlip, r, g, b, 255)
+        setElementData(activeBlip, "blipName", label, false)
+        return
+    end
+    activeBlip = createBlip(cp.x, cp.y, cp.z, blipIcon, 2, r, g, b, 255, 5, blipDist)
+    if isElement(activeBlip) then
+        setElementData(activeBlip, "blipName", label, false)
+        setElementData(activeBlip, "blip:maxVisible", true, false)
+    end
+end
+
+local function updateOrCreateNextBlip(nextCp, vis, blipDist)
+    if not nextCp then
+        if isElement(nextBlip) then
+            destroyElement(nextBlip)
+            nextBlip = nil
+        end
+        return
+    end
+    local nc = vis.nextCheckpointBlipColor
+    if isElement(nextBlip) then
+        setElementPosition(nextBlip, nextCp.x, nextCp.y, nextCp.z)
+        setBlipIcon(nextBlip, vis.checkpointBlipIcon)
+        setBlipColor(nextBlip, nc[1], nc[2], nc[3], nc[4])
+        return
+    end
+    nextBlip = createBlip(nextCp.x, nextCp.y, nextCp.z, vis.checkpointBlipIcon, 1, nc[1], nc[2], nc[3], nc[4], 1, blipDist)
+end
+
 local function spawnActiveCheckpoint()
-    clearMarkersAndBlips()
+    if isElement(activeColShape) then
+        destroyElement(activeColShape)
+        activeColShape = nil
+    end
     if not raceData then
+        clearMarkersAndBlips()
         return
     end
 
     local cp, isFinal = getCheckpointAtStep(0)
     if not cp then
+        clearMarkersAndBlips()
         return
     end
 
     local vis = Config.WorldVisuals
     local raceCfg = Config.Race
-    local cpColor = isFinal and MtaRaceTheme.color.ok or MtaRaceTheme.color.signal
-    local r, g, b = cpColor[1], cpColor[2], cpColor[3]
-    local blipIcon = isFinal and vis.finishBlipIcon or vis.checkpointBlipIcon
     local blipDist = vis.blipVisibleDistance or 6000
 
-    activeBlip = createBlip(cp.x, cp.y, cp.z, blipIcon, 2, r, g, b, 255, 5, blipDist)
-    setElementData(activeBlip, "blipName", isFinal and "Linha de Chegada" or ("Checkpoint " .. currentCp))
-    setElementData(activeBlip, "blip:maxVisible", true)
+    updateOrCreateActiveBlip(cp, isFinal, vis, blipDist)
 
     local hitRadius = computeClientHitRadius(cp, getControlledVehicle())
     local tubeHeight = (raceCfg.checkpointMaxHeightDiff or 14.0) + 4.0
     activeColShape = createColTube(cp.x, cp.y, cp.z - 3.0, hitRadius, tubeHeight)
 
     local nextCp = getCheckpointAtStep(1)
-    if nextCp then
-        local nc = vis.nextCheckpointBlipColor
-        nextBlip = createBlip(nextCp.x, nextCp.y, nextCp.z, vis.checkpointBlipIcon, 1, nc[1], nc[2], nc[3], nc[4], 1, blipDist)
-    end
+    updateOrCreateNextBlip(nextCp, vis, blipDist)
 
     syncPrevPositionToVehicle()
 end
