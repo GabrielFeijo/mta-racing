@@ -26,12 +26,14 @@
     <script src="client/npc_vendor.lua" type="client" cache="false" />
 
     <file src="assets/markers/apex_pad.svg" />
+    <file src="assets/markers/sector_line.svg" />
     <file src="assets/markers/gate_pylon.svg" />
     <file src="assets/markers/finish_strip.svg" />
     <file src="assets/markers/finish_arch.svg" />
     <file src="assets/markers/grid_box.svg" />
     <file src="assets/markers/vendor_seal.svg" />
     <file src="assets/shaders/race_gate.fx" />
+    <file src="assets/shaders/asphalt_decal.fx" />
 
     <file src="assets/fonts/display.ttf" />
     <file src="assets/fonts/display-medium.ttf" />

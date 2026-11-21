@@ -2,16 +2,21 @@ MtaRaceMarkers = {}
 
 local assetsLoaded = false
 local textures = {}
+local decalShaders = {}
 local pylonShader = nil
 local shaderFailed = false
+local surfaceCache = {}
+local surfaceCacheCount = 0
+local SURFACE_CACHE_TTL_MS = 450
 
 local SVG_SOURCES = {
-    apexPad     = { path = "assets/markers/apex_pad.svg",     w = 512,  h = 512 },
-    gatePylon   = { path = "assets/markers/gate_pylon.svg",   w = 256,  h = 512 },
-    finishStrip = { path = "assets/markers/finish_strip.svg", w = 512,  h = 256 },
-    finishArch  = { path = "assets/markers/finish_arch.svg",  w = 1024, h = 256 },
-    gridBox     = { path = "assets/markers/grid_box.svg",     w = 256,  h = 512 },
-    vendorSeal  = { path = "assets/markers/vendor_seal.svg",  w = 512,  h = 512 },
+    apexPad     = { path = "assets/markers/apex_pad.svg",     w = 512,  h = 512, decal = true },
+    sectorLine  = { path = "assets/markers/sector_line.svg",  w = 512,  h = 64,  decal = true },
+    gatePylon   = { path = "assets/markers/gate_pylon.svg",   w = 256,  h = 512, decal = false },
+    finishStrip = { path = "assets/markers/finish_strip.svg", w = 512,  h = 256, decal = true },
+    finishArch  = { path = "assets/markers/finish_arch.svg",  w = 1024, h = 256, decal = false },
+    gridBox     = { path = "assets/markers/grid_box.svg",     w = 256,  h = 512, decal = true },
+    vendorSeal  = { path = "assets/markers/vendor_seal.svg",  w = 512,  h = 512, decal = true },
 }
 
 local function loadSvgTexture(path, w, h)
@@ -38,8 +43,18 @@ local function ensureAssets()
     end
     assetsLoaded = true
 
+    local canUseDecalShader = fileExists("assets/shaders/asphalt_decal.fx")
+
     for key, spec in pairs(SVG_SOURCES) do
-        textures[key] = loadSvgTexture(spec.path, spec.w, spec.h)
+        local tex = loadSvgTexture(spec.path, spec.w, spec.h)
+        textures[key] = tex
+        if spec.decal and isElement(tex) and canUseDecalShader then
+            local dsh = dxCreateShader("assets/shaders/asphalt_decal.fx")
+            if isElement(dsh) then
+                dxSetShaderValue(dsh, "gTexture", tex)
+                decalShaders[key] = dsh
+            end
+        end
     end
 
     if (Config.WorldVisuals.useGateShader ~= false) and not shaderFailed and fileExists("assets/shaders/race_gate.fx") then
@@ -54,6 +69,12 @@ local function ensureAssets()
 end
 
 local function destroyAssets()
+    for key, sh in pairs(decalShaders) do
+        if isElement(sh) then
+            destroyElement(sh)
+        end
+        decalShaders[key] = nil
+    end
     for key, tex in pairs(textures) do
         if isElement(tex) then
             destroyElement(tex)
@@ -65,14 +86,167 @@ local function destroyAssets()
     end
     pylonShader = nil
     assetsLoaded = false
+    surfaceCache = {}
+    surfaceCacheCount = 0
 end
 
-local function resolveGroundZ(x, y, refZ)
-    local gz = getGroundPosition(x, y, refZ + 1.4)
-    if gz and math.abs(gz - refZ) <= 2.6 then
-        return gz + 0.06
+local function getDecalMaterial(key)
+    local sh = decalShaders[key]
+    if isElement(sh) then
+        return sh, 0.018
     end
-    return refZ - 0.62
+    return textures[key], 0.028
+end
+
+local function sampleSurface(x, y, refZ, nowMs)
+    local tick = nowMs or getTickCount()
+    local kx = math.floor(x * 4 + 0.5)
+    local ky = math.floor(y * 4 + 0.5)
+    local kz = math.floor(refZ * 2 + 0.5)
+    local key = kx .. ":" .. ky .. ":" .. kz
+    local cached = surfaceCache[key]
+    if cached and (tick - cached.tick) <= SURFACE_CACHE_TTL_MS then
+        return cached.z, cached.nx, cached.ny, cached.nz
+    end
+
+    local z = nil
+    local nx, ny, nz = 0, 0, 1
+
+    local hit, _, _, hz, _, rnx, rny, rnz = processLineOfSight(
+        x, y, refZ + 2.6,
+        x, y, refZ - 4.2,
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+    )
+
+    if hit and hz and math.abs(hz - refZ) <= 3.6 then
+        z = hz
+        if rnz and rnz >= 0.38 then
+            local len = math.sqrt(rnx * rnx + rny * rny + rnz * rnz)
+            if len > 0.001 then
+                nx, ny, nz = rnx / len, rny / len, rnz / len
+            end
+        end
+    else
+        local gz = getGroundPosition(x, y, refZ + 1.8)
+        if gz and gz ~= 0 and math.abs(gz - refZ) <= 3.6 then
+            z = gz
+        else
+            z = refZ - 0.5
+        end
+    end
+
+    if surfaceCacheCount > 640 then
+        surfaceCache = {}
+        surfaceCacheCount = 0
+    end
+    if not surfaceCache[key] then
+        surfaceCacheCount = surfaceCacheCount + 1
+    end
+    surfaceCache[key] = { z = z, nx = nx, ny = ny, nz = nz, tick = tick }
+    return z, nx, ny, nz
+end
+
+local function resolveLaneCenter(cp, rightX, rightY, nowMs)
+    local cz, cnx, cny, cnz = sampleSurface(cp.x, cp.y, cp.z, nowMs)
+    local probeOffset = 2.35
+    local lx, ly = cp.x - rightX * probeOffset, cp.y - rightY * probeOffset
+    local rx, ry = cp.x + rightX * probeOffset, cp.y + rightY * probeOffset
+    local lz, lnx, lny, lnz = sampleSurface(lx, ly, cp.z, nowMs)
+    local rz, rnx, rny, rnz = sampleSurface(rx, ry, cp.z, nowMs)
+
+    local dropL = cz - lz
+    local dropR = cz - rz
+
+    if dropL >= 0.13 and dropL <= 0.85 and dropL >= dropR then
+        return cp.x - rightX * 1.85, cp.y - rightY * 1.85, lz, lnx, lny, lnz
+    elseif dropR >= 0.13 and dropR <= 0.85 then
+        return cp.x + rightX * 1.85, cp.y + rightY * 1.85, rz, rnx, rny, rnz
+    end
+
+    return cp.x, cp.y, cz, cnx, cny, cnz
+end
+
+local function drawSlopedDecal(cx, cy, refZ, dirX, dirY, halfLen, width, matKey, color, nowMs)
+    local mat, lift = getDecalMaterial(matKey)
+    if not isElement(mat) then
+        return
+    end
+
+    local cz, nx, ny, nz = sampleSurface(cx, cy, refZ, nowMs)
+    local fx, fy = cx + dirX * halfLen, cy + dirY * halfLen
+    local bx, by = cx - dirX * halfLen, cy - dirY * halfLen
+    local fz = sampleSurface(fx, fy, cz, nowMs)
+    local bz = sampleSurface(bx, by, cz, nowMs)
+
+    local maxSlopeDelta = halfLen * 0.24
+    if math.abs(fz - cz) > maxSlopeDelta then
+        fz = math.min(fz, cz)
+    end
+    if math.abs(bz - cz) > maxSlopeDelta then
+        bz = math.min(bz, cz)
+    end
+    if math.abs(fz - bz) > (halfLen * 0.36) then
+        local low = math.min(fz, bz, cz)
+        fz = low
+        bz = low
+        cz = low
+    end
+
+    local ox, oy, oz = nx * lift, ny * lift, nz * lift
+    local midZ = (fz + bz) * 0.5 + oz
+
+    dxDrawMaterialLine3D(
+        fx + ox, fy + oy, fz + oz,
+        bx + ox, by + oy, bz + oz,
+        mat, width, color,
+        cx + nx * 10, cy + ny * 10, midZ + nz * 10
+    )
+end
+
+local function drawSegmentedGateStrip(cx, cy, refZ, dirX, dirY, rightX, rightY, spanHalf, halfDepth, matKey, color, segments, nowMs)
+    local mat, lift = getDecalMaterial(matKey)
+    if not isElement(mat) then
+        return
+    end
+
+    local count = segments or 5
+    local totalW = spanHalf * 2.0
+    local segW = totalW / count
+
+    for i = 1, count do
+        local offset = -spanHalf + (i - 0.5) * segW
+        local sx = cx + rightX * offset
+        local sy = cy + rightY * offset
+        local sz, nx, ny, nz = sampleSurface(sx, sy, refZ, nowMs)
+
+        local fx, fy = sx + dirX * halfDepth, sy + dirY * halfDepth
+        local bx, by = sx - dirX * halfDepth, sy - dirY * halfDepth
+        local fz = sampleSurface(fx, fy, sz, nowMs)
+        local bz = sampleSurface(bx, by, sz, nowMs)
+
+        if math.abs(fz - bz) > (halfDepth * 0.55) then
+            local base = math.min(sz, fz, bz)
+            fz = base
+            bz = base
+        end
+
+        local ox, oy, oz = nx * lift, ny * lift, nz * lift
+        local midZ = (fz + bz) * 0.5 + oz
+
+        dxDrawMaterialLine3D(
+            fx + ox, fy + oy, fz + oz,
+            bx + ox, by + oy, bz + oz,
+            mat, segW * 1.02, color,
+            sx + nx * 10, sy + ny * 10, midZ + nz * 10
+        )
+    end
 end
 
 local function computeHeadingVector(ax, ay, bx, by)
@@ -87,7 +261,20 @@ local function computeHeadingVector(ax, ay, bx, by)
     return 0, 1
 end
 
-local function computeTrackOrFallbackDir(cp, nextCp, prevCp)
+local function computeTrackOrFallbackDir(cp, nextCp, prevCp, isFinal)
+    if isFinal and prevCp then
+        return computeHeadingVector(prevCp.x, prevCp.y, cp.x, cp.y)
+    end
+    if nextCp and prevCp then
+        local inX, inY = computeHeadingVector(prevCp.x, prevCp.y, cp.x, cp.y)
+        local outX, outY = computeHeadingVector(cp.x, cp.y, nextCp.x, nextCp.y)
+        local bx, by = inX + outX, inY + outY
+        local blen = math.sqrt(bx * bx + by * by)
+        if blen > 0.25 then
+            return bx / blen, by / blen
+        end
+        return outX, outY
+    end
     if nextCp then
         return computeHeadingVector(cp.x, cp.y, nextCp.x, nextCp.y)
     end
@@ -98,8 +285,7 @@ local function computeTrackOrFallbackDir(cp, nextCp, prevCp)
     return computeHeadingVector(px, py, cp.x, cp.y)
 end
 
-local function drawFloatingTag(wx, wy, wz, text, subText, accentColor)
-
+local function drawFloatingTag(wx, wy, wz, text, subText)
     local sx, sy = getScreenFromWorldPosition(wx, wy, wz, 0, false)
     if not sx or not sy then
         return
@@ -135,7 +321,7 @@ local function drawGatePylon(px, py, baseZ, height, width, color, nowSec)
         mat = pylonShader
     end
 
-    dxDrawMaterialLine3D(px, py, baseZ + height, px, py, baseZ, mat, width, color)
+    dxDrawMaterialLine3D(px, py, baseZ + height, px, py, baseZ - 0.02, mat, width, color)
 end
 
 function MtaRaceMarkers.drawRaceCheckpoint(cp, nextCp, prevCp, isFinal, radius, distFromCam, nowMs)
@@ -151,44 +337,36 @@ function MtaRaceMarkers.drawRaceCheckpoint(cp, nextCp, prevCp, isFinal, radius, 
     end
 
     local nowSec = nowMs / 1000.0
-    local dirX, dirY = computeTrackOrFallbackDir(cp, nextCp, prevCp)
+    local dirX, dirY = computeTrackOrFallbackDir(cp, nextCp, prevCp, isFinal)
     local rightX, rightY = dirY, -dirX
 
     local r, g, b = 255, 255, 255
-    local alphaGround = 240
-    local alphaPylon = 235
+    local alphaGround = 248
+    local alphaPylon = 245
+    local groundCol = tocolor(r, g, b, alphaGround)
 
-    local groundZ = resolveGroundZ(cp.x, cp.y, cp.z)
     local gateRadius = tonumber(radius) or Config.Race.checkpointRadius
-    local spanHalf = gateRadius * 0.88
+    local spanHalf = gateRadius * 0.86
 
-    if isFinal and isElement(textures.finishStrip) then
-        local halfDepth = gateRadius * 0.42
-        dxDrawMaterialLine3D(
-            cp.x + dirX * halfDepth, cp.y + dirY * halfDepth, groundZ,
-            cp.x - dirX * halfDepth, cp.y - dirY * halfDepth, groundZ,
-            textures.finishStrip, gateRadius * 1.9, tocolor(r, g, b, alphaGround),
-            cp.x, cp.y, groundZ + 10
-        )
-    elseif isElement(textures.apexPad) then
-        local padHalf = gateRadius * 0.85
-        dxDrawMaterialLine3D(
-            cp.x + dirX * padHalf, cp.y + dirY * padHalf, groundZ,
-            cp.x - dirX * padHalf, cp.y - dirY * padHalf, groundZ,
-            textures.apexPad, gateRadius * 1.7, tocolor(r, g, b, alphaGround),
-            cp.x, cp.y, groundZ + 10
-        )
+    if isFinal then
+        drawSegmentedGateStrip(cp.x, cp.y, cp.z, dirX, dirY, rightX, rightY, spanHalf, 0.95, "finishStrip", groundCol, 5, nowMs)
+    else
+        drawSegmentedGateStrip(cp.x, cp.y, cp.z, dirX, dirY, rightX, rightY, spanHalf, 0.34, "sectorLine", tocolor(r, g, b, 215), 5, nowMs)
+        local laneX, laneY = resolveLaneCenter(cp, rightX, rightY, nowMs)
+        local padHalfLen = math.min(gateRadius * 0.56, 3.35)
+        local padWidth = math.min(gateRadius * 0.92, 4.75)
+        drawSlopedDecal(laneX, laneY, cp.z, dirX, dirY, padHalfLen, padWidth, "apexPad", groundCol, nowMs)
     end
 
     local lx = cp.x - rightX * spanHalf
     local ly = cp.y - rightY * spanHalf
     local rx = cp.x + rightX * spanHalf
     local ry = cp.y + rightY * spanHalf
-    local lz = resolveGroundZ(lx, ly, cp.z)
-    local rz = resolveGroundZ(rx, ry, cp.z)
+    local lz = sampleSurface(lx, ly, cp.z, nowMs)
+    local rz = sampleSurface(rx, ry, cp.z, nowMs)
 
-    local pylonH = isFinal and (visCfg.finishPylonHeight or 1.65) or (visCfg.gatePylonHeight or 1.35)
-    local pylonW = isFinal and 1.1 or 0.9
+    local pylonH = isFinal and (visCfg.finishPylonHeight or 2.35) or (visCfg.gatePylonHeight or 1.85)
+    local pylonW = isFinal and 0.92 or 0.78
     local pylonCol = tocolor(r, g, b, alphaPylon)
 
     if pylonH > 0.05 then
@@ -212,10 +390,10 @@ function MtaRaceMarkers.drawRaceCheckpoint(cp, nextCp, prevCp, isFinal, radius, 
         end
     end
 
-    if distFromCam >= 26 then
+    if distFromCam >= 22 then
         local label = isFinal and "CHEGADA" or string.format("%dm", math.floor(distFromCam))
-        local tagZ = math.max(lz, rz) + math.max(pylonH, 1.3) + (isFinal and 0.85 or 0.65)
-        drawFloatingTag(cp.x, cp.y, tagZ, label, isFinal and "LINHA FINAL" or nil, tocolor(r, g, b, 245))
+        local tagZ = math.max(lz, rz) + math.max(pylonH, 1.5) + (isFinal and 0.85 or 0.65)
+        drawFloatingTag(cp.x, cp.y, tagZ, label, isFinal and "LINHA FINAL" or nil)
     end
 end
 
@@ -226,29 +404,29 @@ function MtaRaceMarkers.drawNextPreview(nextCp, followingCp, cpRef, distFromCam,
     ensureAssets()
 
     local maxDist = Config.WorldVisuals.drawDistance or 420.0
-    if distFromCam > maxDist or not isElement(textures.apexPad) then
+    if distFromCam > maxDist then
         return
     end
 
     local dirX, dirY = computeTrackOrFallbackDir(nextCp, followingCp, cpRef)
     local rightX, rightY = dirY, -dirX
-    local groundZ = resolveGroundZ(nextCp.x, nextCp.y, nextCp.z)
-    local r = (tonumber(nextCp.radius) or Config.Race.checkpointRadius) * 0.72
-    local alpha = Config.WorldVisuals.nextPreviewAlpha or 95
+    local gateRadius = tonumber(nextCp.radius) or Config.Race.checkpointRadius
+    local alpha = Config.WorldVisuals.nextPreviewAlpha or 105
     local ghostCol = tocolor(255, 255, 255, alpha)
 
-    dxDrawMaterialLine3D(
-        nextCp.x + dirX * r, nextCp.y + dirY * r, groundZ,
-        nextCp.x - dirX * r, nextCp.y - dirY * r, groundZ,
-        textures.apexPad, r * 1.9, ghostCol,
-        nextCp.x, nextCp.y, groundZ + 10
-    )
+    local laneX, laneY = resolveLaneCenter(nextCp, rightX, rightY, nowMs)
+    local padHalfLen = math.min(gateRadius * 0.48, 2.85)
+    local padWidth = math.min(gateRadius * 0.78, 4.1)
+    drawSlopedDecal(laneX, laneY, nextCp.z, dirX, dirY, padHalfLen, padWidth, "apexPad", ghostCol, nowMs)
 
-    local span = r * 0.9
+    local span = gateRadius * 0.82
     local gx1, gy1 = nextCp.x - rightX * span, nextCp.y - rightY * span
     local gx2, gy2 = nextCp.x + rightX * span, nextCp.y + rightY * span
-    drawGatePylon(gx1, gy1, groundZ, 1.05, 0.7, tocolor(255, 255, 255, math.floor(alpha * 0.9)), nowMs / 1000.0)
-    drawGatePylon(gx2, gy2, groundZ, 1.05, 0.7, tocolor(255, 255, 255, math.floor(alpha * 0.9)), nowMs / 1000.0)
+    local gz1 = sampleSurface(gx1, gy1, nextCp.z, nowMs)
+    local gz2 = sampleSurface(gx2, gy2, nextCp.z, nowMs)
+    local pCol = tocolor(255, 255, 255, math.floor(alpha * 0.9))
+    drawGatePylon(gx1, gy1, gz1, 1.35, 0.62, pCol, nowMs / 1000.0)
+    drawGatePylon(gx2, gy2, gz2, 1.35, 0.62, pCol, nowMs / 1000.0)
 end
 
 function MtaRaceMarkers.drawGridBox(slot, index, distFromCam, showLabel)
@@ -259,24 +437,16 @@ function MtaRaceMarkers.drawGridBox(slot, index, distFromCam, showLabel)
 
     local rad = math.rad(tonumber(slot.rot) or 0)
     local dirX, dirY = -math.sin(rad), math.cos(rad)
-    local groundZ = resolveGroundZ(slot.x, slot.y, slot.z)
     local halfLen = 2.55
     local width = 2.55
-    local col = tocolor(255, 255, 255, 235)
+    local col = tocolor(255, 255, 255, 240)
+    local nowMs = getTickCount()
 
-    if isElement(textures.gridBox) then
-        dxDrawMaterialLine3D(
-            slot.x + dirX * halfLen, slot.y + dirY * halfLen, groundZ,
-            slot.x - dirX * halfLen, slot.y - dirY * halfLen, groundZ,
-            textures.gridBox, width, col,
-            slot.x, slot.y, groundZ + 10
-        )
-    else
-        dxDrawLine3D(slot.x, slot.y, groundZ + 0.1, slot.x + dirX * 3.0, slot.y + dirY * 3.0, groundZ + 0.1, col, 3)
-    end
+    drawSlopedDecal(slot.x, slot.y, slot.z, dirX, dirY, halfLen, width, "gridBox", col, nowMs)
 
     if showLabel and distFromCam < 90 then
-        drawFloatingTag(slot.x, slot.y, groundZ + 1.15, string.format("P%d", index), nil, tocolor(255, 255, 255, 235))
+        local gz = sampleSurface(slot.x, slot.y, slot.z, nowMs)
+        drawFloatingTag(slot.x, slot.y, gz + 1.15, string.format("P%d", index), nil)
     end
 end
 
@@ -286,30 +456,27 @@ function MtaRaceMarkers.drawBuilderCheckpoint(cp, nextCp, prevCp, idx, isLast, i
     end
     ensureAssets()
 
-    local bCfg = Config.Builder
-    local col = tocolor(255, 255, 255, 225)
-
+    local col = tocolor(255, 255, 255, 235)
     local dirX, dirY = computeTrackOrFallbackDir(cp, nextCp, prevCp)
-    local groundZ = resolveGroundZ(cp.x, cp.y, cp.z)
-    local r = (tonumber(cp.radius) or Config.Race.checkpointRadius) * 0.8
-
-    if isElement(textures.apexPad) then
-        dxDrawMaterialLine3D(
-            cp.x + dirX * r, cp.y + dirY * r, groundZ,
-            cp.x - dirX * r, cp.y - dirY * r, groundZ,
-            textures.apexPad, r * 1.9, col,
-            cp.x, cp.y, groundZ + 10
-        )
-    end
-
     local rightX, rightY = dirY, -dirX
-    local span = r * 0.85
-    drawGatePylon(cp.x - rightX * span, cp.y - rightY * span, groundZ, 1.35, 0.9, col, nowMs / 1000.0)
-    drawGatePylon(cp.x + rightX * span, cp.y + rightY * span, groundZ, 1.35, 0.9, col, nowMs / 1000.0)
+    local gateRadius = tonumber(cp.radius) or Config.Race.checkpointRadius
+    local spanHalf = gateRadius * 0.84
+
+    drawSegmentedGateStrip(cp.x, cp.y, cp.z, dirX, dirY, rightX, rightY, spanHalf, 0.32, "sectorLine", tocolor(255, 255, 255, 200), 5, nowMs)
+    local laneX, laneY = resolveLaneCenter(cp, rightX, rightY, nowMs)
+    drawSlopedDecal(laneX, laneY, cp.z, dirX, dirY, math.min(gateRadius * 0.52, 3.1), math.min(gateRadius * 0.86, 4.5), "apexPad", col, nowMs)
+
+    local lx, ly = cp.x - rightX * spanHalf, cp.y - rightY * spanHalf
+    local rx, ry = cp.x + rightX * spanHalf, cp.y + rightY * spanHalf
+    local lz = sampleSurface(lx, ly, cp.z, nowMs)
+    local rz = sampleSurface(rx, ry, cp.z, nowMs)
+
+    drawGatePylon(lx, ly, lz, 1.75, 0.74, col, nowMs / 1000.0)
+    drawGatePylon(rx, ry, rz, 1.75, 0.74, col, nowMs / 1000.0)
 
     if distFromCam < 160 then
         local title = (isLast and not isLoop) and string.format("CP %02d (FIM)", idx) or string.format("CP %02d", idx)
-        drawFloatingTag(cp.x, cp.y, groundZ + 2.0, title, nil, col)
+        drawFloatingTag(cp.x, cp.y, math.max(lz, rz) + 2.25, title, nil)
     end
 end
 
@@ -319,25 +486,9 @@ function MtaRaceMarkers.drawVendorBeacon(cfg, nowMs, isNear)
     end
     ensureAssets()
 
-    local tex = textures.vendorSeal
-    local groundZ = resolveGroundZ(cfg.x, cfg.y, cfg.z)
-    local nowSec = nowMs / 1000.0
-    local angle = 0
     local radius = Config.WorldVisuals.vendorSealRadius or (cfg.markerSize or 1.45)
-    local dx = math.cos(angle) * radius
-    local dy = math.sin(angle) * radius
-
-    local r, g, b = 255, 255, 255
-    local alpha = isNear and 250 or 225
-
-    if isElement(tex) then
-        dxDrawMaterialLine3D(
-            cfg.x + dx, cfg.y + dy, groundZ,
-            cfg.x - dx, cfg.y - dy, groundZ,
-            tex, radius * 2.0, tocolor(r, g, b, alpha),
-            cfg.x, cfg.y, groundZ + 10
-        )
-    end
+    local alpha = isNear and 250 or 230
+    drawSlopedDecal(cfg.x, cfg.y, cfg.z, 1, 0, radius, radius * 2.0, "vendorSeal", tocolor(255, 255, 255, alpha), nowMs)
 end
 
 addEventHandler("onClientResourceStart", resourceRoot, function()
