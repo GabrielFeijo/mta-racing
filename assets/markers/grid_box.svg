@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 512" width="256" height="512">
-  <g fill="#F1EFE8">
-    <path d="M12 12h232v154h-14V26H26v140H12z" opacity="0.9"/>
-    <rect x="12" y="176" width="14" height="148" opacity="0.88"/>
-    <rect x="230" y="176" width="14" height="148" opacity="0.86"/>
-    <path d="M12 338h14v142h44v14H12z" opacity="0.9"/>
-    <path d="M230 338h14v156h-58v-14h44z" opacity="0.9"/>
-    <rect x="88" y="480" width="80" height="14" opacity="0.88"/>
-  </g>
-  <g fill="#0F1012" opacity="0.26">
-    <rect x="12" y="250" width="14" height="6"/>
-    <rect x="230" y="400" width="14" height="5"/>
-    <rect x="114" y="12" width="28" height="4"/>
-  </g>
+  <path d="M10 10h236v184h-26V36H36v158H10z" fill="#0F1012" opacity="0.5"/>
+  <path d="M14 14h228v176h-18V32H32v158H14z" fill="#ECE8DC" opacity="0.94"/>
+  <rect x="38" y="46" width="64" height="12" fill="#D9482F" opacity="0.94"/>
+  <rect x="154" y="46" width="64" height="12" fill="#D9482F" opacity="0.94"/>
+  <polygon points="128,74 156,106 144,116 128,98 112,116 100,106" fill="#ECE8DC" opacity="0.88"/>
+  <rect x="10" y="226" width="26" height="124" fill="#0F1012" opacity="0.45"/>
+  <rect x="220" y="226" width="26" height="124" fill="#0F1012" opacity="0.45"/>
+  <rect x="14" y="230" width="18" height="116" fill="#ECE8DC" opacity="0.82"/>
+  <rect x="224" y="230" width="18" height="116" fill="#ECE8DC" opacity="0.82"/>
+  <rect x="10" y="382" width="26" height="96" fill="#0F1012" opacity="0.4"/>
+  <rect x="220" y="382" width="26" height="96" fill="#0F1012" opacity="0.4"/>
+  <rect x="14" y="386" width="18" height="88" fill="#ECE8DC" opacity="0.64"/>
+  <rect x="224" y="386" width="18" height="88" fill="#ECE8DC" opacity="0.64"/>
 </svg>
