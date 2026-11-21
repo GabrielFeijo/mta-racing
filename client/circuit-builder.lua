@@ -2,7 +2,6 @@ MtaRaceBuilder = {}
 
 local active = false
 local draft = nil
-local screenW, screenH = guiGetScreenSize()
 local previewBlips = {}
 
 local function clearPreviewElements()
@@ -52,6 +51,46 @@ local function drawKeycapItem(x, y, keyStr, descStr, keyFont, descFont)
     return keyW + descW + 22
 end
 
+local function renderBuilderHud(cps, isLoop, screenW, screenH)
+    local headFont = MtaRaceFonts.get("displayMd")
+    local keyFont = MtaRaceFonts.get("uiBold")
+    local descFont = MtaRaceFonts.get("uiReg")
+
+    local barW = math.min(790, screenW - 32)
+    local barH = 74
+    local barX = math.floor((screenW - barW) / 2)
+    local barY = screenH - barH - 26
+
+    dxDrawRectangle(barX, barY, barW, barH, MtaRaceTheme.rgba("bg1", 235))
+    dxDrawRectangle(barX, barY, barW, 3, MtaRaceTheme.rgba("signal", 255))
+    dxDrawRectangle(barX, barY + barH - 1, barW, 1, MtaRaceTheme.rgba("line", 255))
+
+    local distKm = MtaRaceUtils.calculatePathDistanceKm(cps, isLoop)
+    local header = string.format(
+        "TRACK STUDIO 3D   •   MODO: %s   •   CPs: %02d   •   GRID: %02d   •   TRAÇADO: %.2f KM",
+        string.upper(draft.mode), #cps, #draft.startGrid, distKm
+    )
+    dxDrawText(header, barX + 16, barY + 8, barX + barW - 16, barY + 34, MtaRaceTheme.rgba("ink", 255), 1.0, headFont, "center", "center")
+
+    local k = Config.Keys
+    local items = {
+        { string.upper(k.builderAddCp), "+CP" },
+        { string.upper(k.builderAddGrid), "+GRID" },
+        { string.upper(k.builderUndo), "DESFAZER" },
+        { string.upper(k.builderToggleMode), "MODO" },
+        { string.upper(k.builderFinish), "CONCLUIR" },
+        { string.upper(k.builderCancel), "CANCELAR" },
+    }
+    local totalW = 0
+    for _, item in ipairs(items) do
+        totalW = totalW + math.max(24, dxGetTextWidth(item[1], 1.0, keyFont) + 12) + dxGetTextWidth(item[2], 1.0, descFont) + 22
+    end
+    local cursorX = barX + math.floor((barW - (totalW - 16)) / 2)
+    for _, item in ipairs(items) do
+        cursorX = cursorX + drawKeycapItem(cursorX, barY + 42, item[1], item[2], keyFont, descFont)
+    end
+end
+
 local function onBuilderRender()
     if not active or not draft then
         return
@@ -86,42 +125,8 @@ local function onBuilderRender()
         MtaRaceMarkers.drawGridBox(slot, idx, d, true)
     end
 
-    local headFont = MtaRaceFonts.get("displayMd")
-    local keyFont = MtaRaceFonts.get("uiBold")
-    local descFont = MtaRaceFonts.get("uiReg")
-
-    local barW, barH = 790, 74
-    local barX = math.floor((screenW - barW) / 2)
-    local barY = screenH - barH - 26
-
-    dxDrawRectangle(barX, barY, barW, barH, MtaRaceTheme.rgba("bg1", 235))
-    dxDrawRectangle(barX, barY, barW, 3, MtaRaceTheme.rgba("signal", 255))
-    dxDrawRectangle(barX, barY + barH - 1, barW, 1, MtaRaceTheme.rgba("line", 255))
-
-    local distKm = MtaRaceUtils.calculatePathDistanceKm(cps, isLoop)
-    local header = string.format(
-        "TRACK STUDIO 3D   •   MODO: %s   •   CPs: %02d   •   GRID: %02d   •   TRAÇADO: %.2f KM",
-        string.upper(draft.mode), #cps, #draft.startGrid, distKm
-    )
-    dxDrawText(header, barX + 16, barY + 8, barX + barW - 16, barY + 34, MtaRaceTheme.rgba("ink", 255), 1.0, headFont, "center", "center")
-
-    local k = Config.Keys
-    local items = {
-        { string.upper(k.builderAddCp), "+CP" },
-        { string.upper(k.builderAddGrid), "+GRID" },
-        { string.upper(k.builderUndo), "DESFAZER" },
-        { string.upper(k.builderToggleMode), "MODO" },
-        { string.upper(k.builderFinish), "CONCLUIR" },
-        { string.upper(k.builderCancel), "CANCELAR" },
-    }
-    local totalW = 0
-    for _, item in ipairs(items) do
-        totalW = totalW + math.max(24, dxGetTextWidth(item[1], 1.0, keyFont) + 12) + dxGetTextWidth(item[2], 1.0, descFont) + 22
-    end
-    local cursorX = barX + math.floor((barW - (totalW - 16)) / 2)
-    for _, item in ipairs(items) do
-        cursorX = cursorX + drawKeycapItem(cursorX, barY + 42, item[1], item[2], keyFont, descFont)
-    end
+    local screenW, screenH = guiGetScreenSize()
+    renderBuilderHud(cps, isLoop, screenW, screenH)
 end
 
 local function handleAddCheckpoint()
@@ -159,7 +164,7 @@ local function handleToggleMode()
 end
 
 local function unbindBuilderKeys()
-    local k = MtaRaceConfig.Keys
+    local k = Config.Keys
     unbindKey(k.builderAddCp, "down", handleAddCheckpoint)
     unbindKey(k.builderAddGrid, "down", handleAddGrid)
     unbindKey(k.builderUndo, "down", handleUndo)
@@ -169,7 +174,7 @@ local function unbindBuilderKeys()
 end
 
 local function bindBuilderKeys()
-    local k = MtaRaceConfig.Keys
+    local k = Config.Keys
     bindKey(k.builderAddCp, "down", handleAddCheckpoint)
     bindKey(k.builderAddGrid, "down", handleAddGrid)
     bindKey(k.builderUndo, "down", handleUndo)

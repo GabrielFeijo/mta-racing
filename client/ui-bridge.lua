@@ -3,15 +3,19 @@ MtaRaceUI = {}
 local browser = nil
 local isOpen = false
 local isReady = false
+local canBuildCircuits = false
 local pendingMessages = {}
-local screenW, screenH = guiGetScreenSize()
+local panelRect = { x = 0, y = 0, w = 0, h = 0 }
 
-local uiCfg = Config.UI
-local PANEL_W = math.min(uiCfg.maxPanelWidth, math.floor(screenW * uiCfg.widthRatio))
-local PANEL_H = math.min(uiCfg.maxPanelHeight, math.floor(screenH * uiCfg.heightRatio))
-local PANEL_X = math.floor((screenW - PANEL_W) / 2)
-local PANEL_Y = math.floor((screenH - PANEL_H) / 2)
-local PANEL_URL = uiCfg.panelUrl
+local function computePanelRect()
+    local screenW, screenH = guiGetScreenSize()
+    local uiCfg = Config.UI
+    local w = math.min(uiCfg.maxPanelWidth, math.floor(screenW * uiCfg.widthRatio))
+    local h = math.min(uiCfg.maxPanelHeight, math.floor(screenH * uiCfg.heightRatio))
+    local x = math.floor((screenW - w) / 2)
+    local y = math.floor((screenH - h) / 2)
+    return { x = x, y = y, w = w, h = h }
+end
 
 local function pushToJS(msgType, payload)
     local serialized = toJSON({ type = msgType, data = payload }, true)
@@ -42,12 +46,15 @@ local function flushPendingMessages()
 end
 
 local function isPointInsidePanel(absX, absY)
-    return absX >= PANEL_X and absX <= (PANEL_X + PANEL_W) and absY >= PANEL_Y and absY <= (PANEL_Y + PANEL_H)
+    return absX >= panelRect.x
+        and absX <= (panelRect.x + panelRect.w)
+        and absY >= panelRect.y
+        and absY <= (panelRect.y + panelRect.h)
 end
 
 local function onRenderPanel()
     if isOpen and isElement(browser) then
-        dxDrawImage(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, browser, 0, 0, 0, tocolor(255, 255, 255, 255), true)
+        dxDrawImage(panelRect.x, panelRect.y, panelRect.w, panelRect.h, browser, 0, 0, 0, tocolor(255, 255, 255, 255), true)
     end
 end
 
@@ -76,7 +83,7 @@ local function onCursorMovePanel(_, _, absX, absY)
         return
     end
     if isPointInsidePanel(absX, absY) then
-        injectBrowserMouseMove(browser, absX - PANEL_X, absY - PANEL_Y)
+        injectBrowserMouseMove(browser, absX - panelRect.x, absY - panelRect.y)
     end
 end
 
@@ -95,7 +102,7 @@ local function onKeyPanel(key, pressed)
         cancelEvent()
         return
     end
-    if (key == "escape" or string.lower(key) == string.lower(MtaRaceConfig.Keys.panel)) and pressed then
+    if (key == "escape" or string.lower(key) == string.lower(Config.Keys.panel)) and pressed then
         MtaRaceUI.close()
         cancelEvent()
     end
@@ -134,9 +141,10 @@ function MtaRaceUI.open(initialDraft)
         return
     end
 
-    browser = createBrowser(PANEL_W, PANEL_H, true, true)
+    panelRect = computePanelRect()
+    browser = createBrowser(panelRect.w, panelRect.h, true, true)
     if not browser then
-        outputChatBox(MtaRaceConfig.ChatTag .. "Erro ao inicializar interface do painel.", 255, 80, 80, true)
+        outputChatBox(Config.General.chatTag .. "Erro ao inicializar interface do painel.", 255, 80, 80, true)
         return
     end
 
@@ -151,7 +159,7 @@ function MtaRaceUI.open(initialDraft)
     addEventHandler("onClientKey", root, onKeyPanel)
 
     addEventHandler("onClientBrowserCreated", browser, function()
-        loadBrowserURL(source, PANEL_URL)
+        loadBrowserURL(source, Config.UI.panelUrl)
         focusBrowser(source)
     end)
 
@@ -206,6 +214,9 @@ local actionHandlers = {
         triggerServerEvent("mta_racing:toggleCircuit", localPlayer, tonumber(data.circuitId), data.isActive)
     end,
     startTrackBuilder = function(data)
+        if not canBuildCircuits then
+            return
+        end
         MtaRaceUI.close()
         if MtaRaceBuilder then
             MtaRaceBuilder.start(data.draft)
@@ -244,6 +255,9 @@ addEventHandler("mta_racing:closePanel", root, MtaRaceUI.close)
 
 addEvent("mta_racing:receiveSnapshot", true)
 addEventHandler("mta_racing:receiveSnapshot", root, function(snapshot)
+    if type(snapshot) == "table" and type(snapshot.profile) == "table" then
+        canBuildCircuits = snapshot.profile.canBuildCircuits == true
+    end
     pushToJS("snapshot", snapshot)
 end)
 

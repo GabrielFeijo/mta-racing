@@ -1,5 +1,5 @@
 local function isNearVendor()
-    local cfg = MtaRaceConfig.NpcVendor
+    local cfg = Config.NpcVendor
     local px, py, pz = getElementPosition(localPlayer)
     if getElementDimension(localPlayer) ~= cfg.dimension or getElementInterior(localPlayer) ~= cfg.interior then
         return false, 999
@@ -74,4 +74,4 @@ local function tryBuyTicketFromVendor()
     end
 end
 
-bindKey(MtaRaceConfig.Keys.npcInteract, "down", tryBuyTicketFromVendor)
+bindKey(Config.Keys.npcInteract, "down", tryBuyTicketFromVendor)

@@ -1,6 +1,5 @@
 MtaRaceHud = {}
 
-local screenW, screenH = guiGetScreenSize()
 local hudState = nil
 local radarPingUntil = 0
 local radarPingStart = 0
@@ -51,7 +50,7 @@ local function drawMeterRow(cx, y, w, label, valueText, ratio, fillName, valueCo
     MtaRaceUi.meter(x, y + rowH - 3, w, ratio, fillName, mult, 2)
 end
 
-local function renderGo(now)
+local function renderGo(now, screenW, screenH)
     local t = (goUntilTick - now) / GO_SHOW_MS
     local a = math.min(1, MtaRaceUi.fadeAlpha(goUntilTick - GO_SHOW_MS, now, fadeMs()), math.min(1, t * 3))
     local font = MtaRaceFonts.get("displayHuge")
@@ -59,7 +58,7 @@ local function renderGo(now)
     MtaRaceUi.label("GO", 0, y, screenW, P(84), "signal", 255 * a, font, "center", "center", 1.0, true)
 end
 
-local function renderCountdown(now)
+local function renderCountdown(now, screenW, screenH)
     local fHuge = MtaRaceFonts.get("displayHuge")
     local fReg = MtaRaceFonts.get("uiReg")
     local fSm = MtaRaceFonts.get("uiSm")
@@ -109,7 +108,7 @@ local function renderCountdown(now)
     end
 end
 
-local function renderRunning(now)
+local function renderRunning(now, screenW, screenH)
     local fPos = MtaRaceFonts.get("displayLg")
     local fBold = MtaRaceFonts.get("uiBold")
     local fSm = MtaRaceFonts.get("uiSm")
@@ -209,15 +208,17 @@ local function renderHud()
     end
 
     local now = getTickCount()
+    local screenW, screenH = guiGetScreenSize()
+
     if hudState.phase == "countdown" then
-        renderCountdown(now)
+        renderCountdown(now, screenW, screenH)
         return
     end
 
     if now < goUntilTick then
-        renderGo(now)
+        renderGo(now, screenW, screenH)
     end
-    renderRunning(now)
+    renderRunning(now, screenW, screenH)
 end
 
 function MtaRaceHud.startCountdown(countdownSec, totalLaps, totalCps, timeLimitSec)
