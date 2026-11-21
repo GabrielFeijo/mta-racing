@@ -2,13 +2,23 @@ MtaRaceBetting = {}
 
 local activeBets = {}
 
-local function findPlayerByCharId(charId)
-    for _, player in ipairs(getElementsByType("player")) do
-        if tonumber(getElementData(player, "char:id")) == tonumber(charId) then
-            return player
+local function persistBetResolution(bet, status, payout)
+    local safePayout = math.max(0, math.floor(tonumber(payout) or 0))
+    if bet.dbId then
+        MtaRaceDB.exec("UPDATE mta_race_bets SET status = ?, payout = ? WHERE id = ?", status, safePayout, bet.dbId)
+        return
+    end
+    bet.pendingStatus = status
+    bet.pendingPayout = safePayout
+end
+
+local function isPlayerInRun(run, player, charId)
+    for _, pData in ipairs(run.participants) do
+        if pData.player == player or (charId > 0 and pData.charId == charId) then
+            return true
         end
     end
-    return nil
+    return false
 end
 
 function MtaRaceBetting.getRunBetsSummary(runId)
@@ -27,7 +37,8 @@ function MtaRaceBetting.getRunBetsSummary(runId)
 end
 
 function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
-    local isValidPhase = run and (run.status == "lobby" or (Config.Currency.allowBettingDuringCountdown and run.status == "countdown"))
+    local currencyCfg = Config.Currency
+    local isValidPhase = run and (run.status == "lobby" or (currencyCfg.allowBettingDuringCountdown and run.status == "countdown"))
     if not isValidPhase then
         return false, "As apostas só são aceitas enquanto a sala está aberta."
     end
@@ -35,11 +46,16 @@ function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
         return false, "Policiais em serviço não podem apostar em rachas ilegais."
     end
 
+    local bettorCharId = tonumber(getElementData(player, "char:id")) or 0
+    if not currencyCfg.allowParticipantBetting and isPlayerInRun(run, player, bettorCharId) then
+        return false, "Corredores inscritos nesta sala não podem fazer apostas paralelas."
+    end
+
     local amount = math.floor(tonumber(rawAmount) or 0)
-    if amount < MtaRaceConfig.Currency.minSideBet or amount > MtaRaceConfig.Currency.maxSideBet then
+    if amount < currencyCfg.minSideBet or amount > currencyCfg.maxSideBet then
         return false, string.format(
             "Valor de aposta deve ficar entre R$ %d e R$ %d.",
-            MtaRaceConfig.Currency.minSideBet, MtaRaceConfig.Currency.maxSideBet
+            currencyCfg.minSideBet, currencyCfg.maxSideBet
         )
     end
 
@@ -63,12 +79,12 @@ function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
         return false, "Não foi possível debitar o valor da aposta."
     end
 
-    local bettorCharId = tonumber(getElementData(player, "char:id")) or 0
     local bettorName = MtaRaceUtils.stripColorCodes(getPlayerName(player))
-
     activeBets[run.id] = activeBets[run.id] or {}
     local entry = {
         dbId = nil,
+        pendingStatus = nil,
+        pendingPayout = nil,
         bettor = player,
         bettorCharId = bettorCharId,
         bettorName = bettorName,
@@ -80,8 +96,14 @@ function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
     table.insert(activeBets[run.id], entry)
 
     MtaRaceDB.insertAsync(function(ok, insertId)
-        if ok and insertId then
-            entry.dbId = insertId
+        if not ok or not insertId then
+            return
+        end
+        entry.dbId = insertId
+        if entry.pendingStatus then
+            persistBetResolution(entry, entry.pendingStatus, entry.pendingPayout)
+            entry.pendingStatus = nil
+            entry.pendingPayout = nil
         end
     end, [[
         INSERT INTO mta_race_bets
@@ -99,14 +121,15 @@ function MtaRaceBetting.refundAll(runId)
     end
 
     for _, bet in ipairs(list) do
-        local recipient = isElement(bet.bettor) and bet.bettor or findPlayerByCharId(bet.bettorCharId)
-        if recipient then
-            MtaRaceIntegrations.creditMoney(recipient, bet.amount, bet.currency, "Estorno de aposta corrida #" .. runId)
-            MtaRaceIntegrations.notify(recipient, "Sua aposta de R$ " .. bet.amount .. " foi estornada.", "info")
-        end
-        if bet.dbId then
-            MtaRaceDB.exec("UPDATE mta_race_bets SET status = 'refunded', payout = ? WHERE id = ?", bet.amount, bet.dbId)
-        end
+        MtaRacePayoutQueue.creditOrQueue(
+            bet.bettor,
+            bet.bettorCharId,
+            bet.amount,
+            bet.currency,
+            "Estorno de aposta corrida #" .. runId,
+            string.format("Sua aposta de R$ %d foi estornada.", bet.amount)
+        )
+        persistBetResolution(bet, "refunded", bet.amount)
     end
 
     activeBets[runId] = nil
@@ -139,30 +162,35 @@ function MtaRaceBetting.settleRunBets(runId, winnerCharId, payoutCurrency)
     if winningStake <= 0 or #winners == 0 then
         if Config.Currency.refundSideBetsIfNoWinnerBet then
             MtaRaceBetting.refundAll(runId)
-        else
-            activeBets[runId] = nil
+            return
         end
+
+        for _, bet in ipairs(list) do
+            persistBetResolution(bet, "lost", 0)
+        end
+        activeBets[runId] = nil
         return
     end
 
-    local houseFee = math.floor(totalPool * (MtaRaceConfig.Currency.sideBetHouseFeePercent / 100))
+    local houseFee = math.floor(totalPool * (Config.Currency.sideBetHouseFeePercent / 100))
     local netPool = math.max(0, totalPool - houseFee)
 
     for _, bet in ipairs(list) do
         if bet.targetCharId == winnerCharId then
             local payout = math.floor((bet.amount / winningStake) * netPool)
-            local recipient = isElement(bet.bettor) and bet.bettor or findPlayerByCharId(bet.bettorCharId)
-            if recipient and payout > 0 then
-                MtaRaceIntegrations.creditMoney(recipient, payout, payoutCurrency, "Prêmio de aposta corrida #" .. runId)
-                MtaRaceIntegrations.notify(recipient, "Você ganhou R$ " .. payout .. " na aposta!", "success")
+            if payout > 0 then
+                MtaRacePayoutQueue.creditOrQueue(
+                    bet.bettor,
+                    bet.bettorCharId,
+                    payout,
+                    payoutCurrency,
+                    "Prêmio de aposta corrida #" .. runId,
+                    string.format("Você ganhou R$ %d na aposta!", payout)
+                )
             end
-            if bet.dbId then
-                MtaRaceDB.exec("UPDATE mta_race_bets SET status = 'won', payout = ? WHERE id = ?", payout, bet.dbId)
-            end
+            persistBetResolution(bet, "won", payout)
         else
-            if bet.dbId then
-                MtaRaceDB.exec("UPDATE mta_race_bets SET status = 'lost', payout = 0 WHERE id = ?", bet.dbId)
-            end
+            persistBetResolution(bet, "lost", 0)
         end
     end
 
