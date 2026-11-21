@@ -164,7 +164,7 @@ end
 function MtaRaceUtils.getEffectiveMinPlayers(circuit)
     local raceCfg = Config.Race
     if raceCfg.useGlobalMinPlayers then
-        return MtaRaceUtils.sanitizeNumber(raceCfg.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, 2)
+        return MtaRaceUtils.sanitizeNumber(raceCfg.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, 1)
     end
     local raw = circuit and circuit.minPlayers or raceCfg.defaultMinPlayers
     return MtaRaceUtils.sanitizeNumber(raw, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)

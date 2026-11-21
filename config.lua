@@ -66,12 +66,12 @@ Config = {
     -- Regras de corrida, grid e validação dos circuitos
     Race = {
         -- >>> CONTROLE DE JOGADORES MÍNIMOS <<<
-        minPlayers = 2,                 -- Mínimo de pilotos para dar largada (produção: 2+)
+        minPlayers = 1,                 -- Mínimo de pilotos para dar largada (1 = permite testar sozinho; em produção use 2+)
         useGlobalMinPlayers = true,     -- Se true, aplica Config.Race.minPlayers em TODAS as pistas
         allowSoloCurrencyConversion = false, -- Se false, corridas com 1 piloto pagam na mesma moeda da entrada
         syncStarterCircuitsOnStart = true,   -- Atualiza/insere as pistas oficiais no MySQL ao iniciar
 
-        defaultMinPlayers = 2,          -- Padrão sugerido para novas pistas
+        defaultMinPlayers = 1,          -- Padrão sugerido para novas pistas / testes solo
         defaultMaxPlayers = 8,          -- Máximo de vagas padrão
         minCircuitPlayers = 1,          -- Limite mínimo permitido no Track Studio
         maxCircuitPlayers = 16,         -- Limite máximo permitido no Track Studio
