@@ -182,17 +182,17 @@ function MtaRaceIntegrations.creditMoney(player, amount, currency, reason)
 end
 
 function MtaRaceIntegrations.logTransaction(player, transType, amount, description)
-    if not Config.Integrations.useAnalytics or not isElement(player) or not isResourceRunning("mta-analytics-resource") then
+    if not Config.Integrations.useAnalytics or not isElement(player) or not isResourceRunning("mta_analytics_resource") then
         return
     end
-    exports["mta-analytics-resource"]:logTransaction(player, transType, amount, description or "")
+    exports["mta_analytics_resource"]:logTransaction(player, transType, amount, description or "")
 end
 
 function MtaRaceIntegrations.logEvent(player, eventType, data)
-    if not Config.Integrations.useAnalytics or not isElement(player) or not isResourceRunning("mta-analytics-resource") then
+    if not Config.Integrations.useAnalytics or not isElement(player) or not isResourceRunning("mta_analytics_resource") then
         return
     end
-    exports["mta-analytics-resource"]:logEvent(player, eventType, data or {})
+    exports["mta_analytics_resource"]:logEvent(player, eventType, data or {})
 end
 
 function MtaRaceIntegrations.sendDiscordLog(message)

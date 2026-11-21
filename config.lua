@@ -231,7 +231,7 @@ Config = {
     Integrations = {
         useInfobox = true,          -- spc_infobox
         useCarshopNames = true,     -- spc_carshop:getVehicleRealName
-        useAnalytics = true,        -- mta-analytics-resource
+        useAnalytics = true,        -- mta_analytics_resource
         useDiscordLogs = true,      -- spc_discordlogs
         discordChannelId = 9,
     },
