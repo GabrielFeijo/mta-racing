@@ -36,9 +36,9 @@ Config = {
         builderCancel = "backspace",    -- Track Builder: cancelar criação
     },
 
-    -- Item obrigatório para correr (ID 372 cadastrado em spc_items)
+    -- Item obrigatório para correr (ID 372 cadastrado em items)
     Ticket = {
-        itemId = 372,                   -- ID do item em spc_items ("Chip de Racha Clandestino")
+        itemId = 372,                   -- ID do item em items ("Chip de Racha Clandestino")
         requiredAmount = 1,             -- Quantidade de chips exigida para abrir/entrar na corrida
         consumeOnStart = true,          -- Se true, consome o chip apenas na largada (nunca no lobby)
         giveAmount = 1,                 -- Quantidade entregue por compra no NPC
@@ -48,7 +48,7 @@ Config = {
 
     -- Moedas, taxas e sistema de apostas paralelas
     Currency = {
-        dirtyItemId = 230,              -- ID do dinheiro sujo em spc_items ("Blocos de dinheiro")
+        dirtyItemId = 230,              -- ID do dinheiro sujo em items ("Blocos de dinheiro")
         defaultEntryCurrency = "clean",   -- Padrão da entrada: "clean" | "dirty"
         defaultPayoutCurrency = "dirty",  -- Padrão da premiação: "dirty" | "clean"
         defaultEntryFee = 10000,        -- Valor padrão sugerido no Track Studio
@@ -87,9 +87,9 @@ Config = {
         countdownSec = 5,               -- Contagem regressiva no grid (segundos)
         lobbyAutoCancelSec = 600,       -- Tempo máximo de sala aberta sem largar (segundos)
         abandonGraceSec = 10,           -- Tempo para retornar ao veículo se sair no meio da corrida (segundos)
-        ejectGraceSec = 15,             -- Tempo para retornar após ejeção sem cinto/moto (inclui ~5s CRACK do spc_km)
-        seatbeltElementData = "veh:ov", -- ElementData usada pelo sistema de cinto (spc_km)
-        seatbeltVehicleTypes = {        -- Tipos de veículo que possuem cinto de segurança no spc_km
+        ejectGraceSec = 15,             -- Tempo para retornar após ejeção sem cinto/moto
+        seatbeltElementData = "veh:seatbelt", -- ElementData usada pelo sistema de cinto
+        seatbeltVehicleTypes = {        -- Tipos de veículo que possuem cinto de segurança
             Automobile = true,
             Plane = true,
             Helicopter = true,
@@ -178,7 +178,7 @@ Config = {
         blipColor = { 217, 72, 47, 255 },
         blipVisibleDistance = 6000,
         triggerNotifyPm = true,         -- Dispara evento do resource notify_pm se ativo
-        checkAdminDuty = true,          -- Usa exports.spc_admin:isPlayerDuty se ativo
+        checkAdminDuty = true,          -- Usa exports.admin:isPlayerDuty se ativo
         extraPoliceFactions = {
             [1] = true,                 -- DRVV / Trânsito (char:dutyfaction)
         },
@@ -214,7 +214,7 @@ Config = {
         panelUrl = "http://mta/local/frontend/dist/index.html",
         hudCriticalTimeSec = 20,        -- Tempo restante (s) em que o cronômetro fica vermelho
         hudShowEngineHealth = true,     -- Exibe saúde do motor na HUD
-        hudShowSeatbelt = true,         -- Exibe status do cinto de segurança (veh:ov) na HUD
+        hudShowSeatbelt = true,         -- Exibe status do cinto de segurança (veh:seatbelt) na HUD
     },
 
     -- Limites das consultas exibidas no painel
@@ -227,10 +227,10 @@ Config = {
 
     -- Integrações com outros resources do servidor
     Integrations = {
-        useInfobox = true,              -- spc_infobox
-        useCarshopNames = true,         -- spc_carshop:getVehicleRealName
+        useInfobox = true,              -- infobox
+        useCarshopNames = true,         -- carshop:getVehicleRealName
         useAnalytics = true,            -- mta_analytics_resource
-        useDiscordLogs = true,          -- spc_discordlogs
+        useDiscordLogs = true,          -- discordlogs
         discordChannelId = 9,
     },
 

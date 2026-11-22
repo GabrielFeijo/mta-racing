@@ -37,7 +37,7 @@ Assista à demonstração completa do sistema em ação no MTA:SA:
 
 ## 🎯 Destaques
 
-- **Inscrição clandestina por item**: exige o **Chip de Racha Clandestino** (`ID 372` no `spc_items`), adquirido no contato NPC nas docas de Los Santos e consumido somente na largada.
+- **Inscrição clandestina por item**: exige o **Chip de Racha Clandestino** (`ID 372` no `script_items`), adquirido no contato NPC nas docas de Los Santos e consumido somente na largada.
 - **Economia mista, apostas e resgate seguro**: inscrições, premiações de pódio e apostas paralelas configuráveis entre dinheiro limpo e blocos de dinheiro sujo (`ID 230`), com cálculo automático de taxas, fila de pagamento offline (`mta_race_pending_payouts`) e resgate automático ou via `/resgatarcorrida`.
 - **Design System "Garage Night" compartilhado**: tokens únicos em [`design/tokens.json`](design/tokens.json) compilados simultaneamente para o painel React (CSS) e o HUD DX (`client/theme.lua`), com fontes embarcadas (`Inter Tight`, `JetBrains Mono`, `Barlow Condensed`). Veja [`DESIGN.md`](DESIGN.md).
 - **HUD e marcadores no asfalto**: contagem regressiva no topo-central, telemetria compacta no inferior-central (respeitando a área do `velocimetro`), faixas SVG pintadas no asfalto sem halos neon (`assets/markers/`) e detecção anti-tunneling no cliente + servidor.

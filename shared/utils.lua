@@ -126,7 +126,7 @@ function MtaRaceUtils.isSeatbeltFastened(player, vehicle)
     if not isElement(player) or not MtaRaceUtils.vehicleSupportsSeatbelt(vehicle) then
         return false
     end
-    local key = Config.Race.seatbeltElementData or "veh:ov"
+    local key = Config.Race.seatbeltElementData or "veh:seatbelt"
     return getElementData(player, key) == true
 end
 

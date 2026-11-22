@@ -6,7 +6,7 @@ Operational rules and design system constraints for coding agents working in thi
 
 | Layer | Paths | Runtime | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Server & Rules** | `server/`, `shared/`, `config.lua` | Lua (MTA Server/Shared) | MySQL persistence (`spc_mysql`), offline payout queue, lobbies, side bets, anti-tunneling checkpoint validation, police radar, NPC vendor |
+| **Server & Rules** | `server/`, `shared/`, `config.lua` | Lua (MTA Server/Shared) | MySQL persistence (`mysql`), offline payout queue, lobbies, side bets, anti-tunneling checkpoint validation, police radar, NPC vendor |
 | **HUD & 3D World** | `client/`, `assets/` | Lua DX + HLSL + SVG | Race/countdown HUD, surface raycast sampler, road-painted asphalt markers, 3D Track Builder, and CEF bridge |
 | **CEF Dashboard** | `frontend/` | React 18 + Vite + Tailwind (offline Chromium) | Management panel loaded at `http://mta/local/frontend/dist/index.html` |
 
