@@ -11,7 +11,13 @@
 
 ---
 
-## 📸 Preview do Painel
+## 📸 Preview e Demonstração em Vídeo
+
+Assista à demonstração completa do sistema em ação no MTA:SA:
+
+[![Demonstração MTA Underground Racing](https://img.youtube.com/vi/XUw2qCNByOo/maxresdefault.jpg)](https://youtu.be/XUw2qCNByOo)
+
+> **[Clique aqui para assistir à demonstração completa no YouTube](https://youtu.be/XUw2qCNByOo)**
 
 ### Visão geral e telemetria ao vivo
 ![Visão geral do painel de corridas](docs/images/overview.png)
