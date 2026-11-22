@@ -1,4 +1,4 @@
-# 🏁 MTA Underground Racing (`mta_racing`)
+# 🏁 MTA Underground Racing
 
 > Sistema de corridas ilegais clandestinas para **MTA:SA Roleplay**, com painel CEF em React + Vite, HUD DX minimalista, marcações pintadas no asfalto, apostas paralelas, alerta policial por radar e construtor 3D de circuitos.
 
