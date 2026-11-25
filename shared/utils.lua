@@ -1,8 +1,12 @@
 MtaRaceUtils = {}
 
+function MtaRaceUtils.isFiniteNumber(value)
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
 function MtaRaceUtils.sanitizeNumber(value, minVal, maxVal, fallback)
     local num = tonumber(value)
-    if not num then
+    if not MtaRaceUtils.isFiniteNumber(num) then
         return fallback
     end
     if minVal and num < minVal then
@@ -15,13 +19,45 @@ function MtaRaceUtils.sanitizeNumber(value, minVal, maxVal, fallback)
 end
 
 function MtaRaceUtils.clamp(value, minVal, maxVal)
-    if value < minVal then
+    local num = tonumber(value)
+    if not MtaRaceUtils.isFiniteNumber(num) then
         return minVal
     end
-    if value > maxVal then
+    if num < minVal then
+        return minVal
+    end
+    if num > maxVal then
         return maxVal
     end
-    return value
+    return num
+end
+
+function MtaRaceUtils.trim(text)
+    if type(text) ~= "string" then
+        return ""
+    end
+    return (text:match("^%s*(.-)%s*$")) or ""
+end
+
+function MtaRaceUtils.utf8Sub(text, maxBytes)
+    if type(text) ~= "string" then
+        return ""
+    end
+    if not maxBytes or maxBytes <= 0 then
+        return ""
+    end
+    if #text <= maxBytes then
+        return text
+    end
+    local cut = maxBytes
+    while cut > 0 do
+        local b = string.byte(text, cut + 1)
+        if not b or b < 0x80 or b >= 0xC0 then
+            break
+        end
+        cut = cut - 1
+    end
+    return text:sub(1, cut)
 end
 
 function MtaRaceUtils.stripColorCodes(text)
@@ -87,30 +123,46 @@ function MtaRaceUtils.isVehicleEligible(vehicle)
     return true
 end
 
+function MtaRaceUtils.getVehicleEnginePercent(vehicle)
+    if not isElement(vehicle) or getElementType(vehicle) ~= "vehicle" then
+        return 100, 1000
+    end
+    local rawHealth = MtaRaceUtils.clamp(tonumber(getElementHealth(vehicle)) or 1000, 250, 1000)
+    local enginePct = math.floor(MtaRaceUtils.clamp((rawHealth - 250) / 7.5, 0, 100) + 0.5)
+    return enginePct, math.floor(rawHealth)
+end
+
 function MtaRaceUtils.getVehicleRealStats(vehicle)
     if not isElement(vehicle) or getElementType(vehicle) ~= "vehicle" then
         return { engine = 100, tires = 100, fuel = 100, health = 1000 }
     end
 
-    local rawHealth = MtaRaceUtils.clamp(tonumber(getElementHealth(vehicle)) or 1000, 250, 1000)
-    local enginePct = math.floor(MtaRaceUtils.clamp((rawHealth - 250) / 7.5, 0, 100) + 0.5)
+    local enginePct, rawHealth = MtaRaceUtils.getVehicleEnginePercent(vehicle)
 
     local fl, rl, fr, rr = getVehicleWheelStates(vehicle)
-    local intactWheels = 0
-    if fl == 0 then intactWheels = intactWheels + 1 end
-    if rl == 0 then intactWheels = intactWheels + 1 end
-    if fr == 0 then intactWheels = intactWheels + 1 end
-    if rr == 0 then intactWheels = intactWheels + 1 end
-    local tiresPct = intactWheels * 25
+    local tiresPct
+    if getVehicleType(vehicle) == "Bike" then
+        local intactWheels = 0
+        if fl == 0 then intactWheels = intactWheels + 1 end
+        if rl == 0 then intactWheels = intactWheels + 1 end
+        tiresPct = intactWheels * 50
+    else
+        local intactWheels = 0
+        if fl == 0 then intactWheels = intactWheels + 1 end
+        if rl == 0 then intactWheels = intactWheels + 1 end
+        if fr == 0 then intactWheels = intactWheels + 1 end
+        if rr == 0 then intactWheels = intactWheels + 1 end
+        tiresPct = intactWheels * 25
+    end
 
     local rawFuel = tonumber(getElementData(vehicle, "veh:fuel"))
-    local fuelPct = rawFuel and math.floor(MtaRaceUtils.clamp(rawFuel, 0, 100) + 0.5) or 100
+    local fuelPct = MtaRaceUtils.isFiniteNumber(rawFuel) and math.floor(MtaRaceUtils.clamp(rawFuel, 0, 100) + 0.5) or 100
 
     return {
         engine = enginePct,
         tires = tiresPct,
         fuel = fuelPct,
-        health = math.floor(rawHealth),
+        health = rawHealth,
     }
 end
 

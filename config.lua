@@ -28,17 +28,17 @@ Config = {
     Keys = {
         panel = "F7",                   -- Abre/fecha o painel
         npcInteract = "e",              -- Interagir com o NPC clandestino
-        builderAddCp = "e",             -- Track Builder: marcar checkpoint
-        builderAddGrid = "g",           -- Track Builder: marcar vaga no grid de largada
-        builderUndo = "z",              -- Track Builder: desfazer último ponto
-        builderToggleMode = "x",        -- Track Builder: alternar Sprint / Circuito
-        builderFinish = "f",            -- Track Builder: concluir e enviar ao painel
+        builderAddCp = "k",             -- Track Builder: marcar checkpoint
+        builderAddGrid = "l",           -- Track Builder: marcar vaga no grid de largada
+        builderUndo = "u",              -- Track Builder: desfazer último ponto
+        builderToggleMode = "m",        -- Track Builder: alternar Sprint / Circuito
+        builderFinish = "p",            -- Track Builder: concluir e enviar ao painel
         builderCancel = "backspace",    -- Track Builder: cancelar criação
     },
 
-    -- Item obrigatório para correr (ID 372 cadastrado em items)
+    -- Item obrigatório para correr (ID 372 cadastrado no resource de itens)
     Ticket = {
-        itemId = 372,                   -- ID do item em items ("Chip de Racha Clandestino")
+        itemId = 372,                   -- ID do item ("Chip de Racha Clandestino")
         requiredAmount = 1,             -- Quantidade de chips exigida para abrir/entrar na corrida
         consumeOnStart = true,          -- Se true, consome o chip apenas na largada (nunca no lobby)
         giveAmount = 1,                 -- Quantidade entregue por compra no NPC
@@ -48,7 +48,7 @@ Config = {
 
     -- Moedas, taxas e sistema de apostas paralelas
     Currency = {
-        dirtyItemId = 230,              -- ID do dinheiro sujo em items ("Blocos de dinheiro")
+        dirtyItemId = 230,              -- ID do dinheiro sujo no resource de itens ("Blocos de dinheiro")
         defaultEntryCurrency = "clean",   -- Padrão da entrada: "clean" | "dirty"
         defaultPayoutCurrency = "dirty",  -- Padrão da premiação: "dirty" | "clean"
         defaultEntryFee = 10000,        -- Valor padrão sugerido no Track Studio
@@ -58,6 +58,8 @@ Config = {
         sideBetHouseFeePercent = 8,     -- Taxa do pote nas apostas paralelas vencedoras (%)
         minSideBet = 500,               -- Aposta paralela mínima
         maxSideBet = 1000000,           -- Aposta paralela máxima
+        maxBetsPerPlayerPerRun = 3,     -- Máximo de apostas por jogador na mesma sala
+        sideBetPayoutMatchesEntryCurrency = true, -- Se true, paga apostas vencedoras na mesma moeda apostada
         allowBettingDuringCountdown = false, -- Se true, aceita apostas também na contagem regressiva
         allowParticipantBetting = false,     -- Se false, pilotos inscritos na sala não podem apostar nela
         refundSideBetsIfNoWinnerBet = true,  -- Estorna apostas paralelas se ninguém apostou no vencedor
@@ -89,6 +91,7 @@ Config = {
         abandonGraceSec = 10,           -- Tempo para retornar ao veículo se sair no meio da corrida (segundos)
         ejectGraceSec = 15,             -- Tempo para retornar após ejeção sem cinto/moto
         seatbeltElementData = "veh:seatbelt", -- ElementData usada pelo sistema de cinto
+        seatbeltKeyLabel = "X",         -- Rótulo da tecla exibida na HUD para o cinto
         seatbeltVehicleTypes = {        -- Tipos de veículo que possuem cinto de segurança
             Automobile = true,
             Plane = true,
@@ -106,12 +109,15 @@ Config = {
         checkpointUseVehicleBounds = true, -- Soma alcance do chassi/para-choque na detecção
         checkpointMaxHeightDiff = 14.0,    -- Diferença máxima de altura (Z) aceita
         checkpointRetryIntervalMs = 150,   -- Reenvia confirmação caso haja latência ao cruzar
-        checkpointTolerance = 12.0,        -- Tolerância base fixa no servidor (m)
-        serverSyncWindowSec = 0.65,        -- Compensação dinâmica (vel_m/s * janela) para absorver ping
+        checkpointTolerance = 8.0,         -- Tolerância base fixa no servidor (m)
+        serverSyncWindowSec = 0.45,        -- Compensação dinâmica (vel_m/s * janela) para absorver ping
         serverTrackIntervalMs = 150,       -- Amostragem de trajetória & top speed no servidor (ms)
-        maxServerValidationRadius = 90.0,  -- Teto máximo anti-cheat na validação do servidor (m)
+        maxServerValidationRadius = 55.0,  -- Teto máximo anti-cheat na validação do servidor (m)
+        minCheckpointIntervalMs = 350,     -- Intervalo mínimo (ms) entre checkpoints consecutivos
         minCheckpointsSprint = 3,       -- Mínimo de checkpoints no modo Sprint
         minCheckpointsCircuit = 4,      -- Mínimo de checkpoints no modo Circuito
+        maxCheckpointsPerCircuit = 80,  -- Limite máximo de checkpoints por circuito
+        maxGridSlotsPerCircuit = 16,    -- Limite máximo de vagas de grid por circuito
 
         minCircuitNameLength = 3,
         maxCircuitNameLength = 80,
@@ -144,7 +150,7 @@ Config = {
         showFinishOverheadArch = false, -- Banner aéreo suspenso (false = apenas faixa pintada no asfalto)
         showNextPreview = true,         -- Prévia translúcida no chão do próximo CP (+1)
         nextPreviewAlpha = 95,          -- Transparência da prévia CP+1 (0..255)
-        useGateShader = true,           -- Shader leve animado nos pilares (fallback automático)
+        useGateShader = true,           -- Shader leve nos pilares sem escrita de profundidade (fallback automático)
         vendorSealRadius = 1.45,        -- Raio do selo pintado do NPC Clandestino
         checkpointBlipIcon = 0,
         finishBlipIcon = 53,
@@ -178,7 +184,7 @@ Config = {
         blipColor = { 217, 72, 47, 255 },
         blipVisibleDistance = 6000,
         triggerNotifyPm = true,         -- Dispara evento do resource notify_pm se ativo
-        checkAdminDuty = true,          -- Usa exports.admin:isPlayerDuty se ativo
+        checkAdminDuty = true,          -- Usa exports[admin]:isPlayerDuty se ativo — desative caso seu servidor use isso apenas para serviço administrativo
         extraPoliceFactions = {
             [1] = true,                 -- DRVV / Trânsito (char:dutyfaction)
         },
@@ -225,13 +231,31 @@ Config = {
         trackRecordsLimit = 20,
     },
 
+    -- Limites de frequência para eventos vindos do cliente (ms)
+    RateLimits = {
+        requestSnapshot = 500,
+        requestRunDetails = 400,
+        raceAction = 600,
+        placeBet = 500,
+        circuitAdmin = 1000,
+    },
+
     -- Integrações com outros resources do servidor
     Integrations = {
-        useInfobox = true,              -- infobox
+        useInfobox = true,              -- spc_infobox (ou resource configurado abaixo)
         useCarshopNames = true,         -- carshop:getVehicleRealName
         useAnalytics = true,            -- mta_analytics_resource
-        useDiscordLogs = true,          -- discordlogs
+        useDiscordLogs = true,          -- spc_discordlogs
         discordChannelId = 9,
+        resources = {
+            mysql = "spc_mysql",
+            items = "spc_items",
+            infobox = "spc_infobox",
+            admin = "spc_admin",
+            carshop = "spc_carshop",
+            discordLogs = "spc_discordlogs",
+            notifyPm = "notify_pm",
+        },
     },
 
     -- Veículos elegíveis (exclui caminhões pesados, aeronaves, barcos e viaturas comuns)
