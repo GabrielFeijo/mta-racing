@@ -16,11 +16,30 @@ local surfaceCacheCount = 0
 local frameRaycastTick = 0
 local frameRaycastCount = 0
 
+local function clampNum(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
 local function computeSpatialKey(x, y, refZ)
-    local kx = floor((x + 4096) * 4 + 0.5)
-    local ky = floor((y + 4096) * 4 + 0.5)
-    local kz = floor((refZ + 512) * 2 + 0.5)
+    local cx = clampNum(x, -4096, 4095)
+    local cy = clampNum(y, -4096, 4095)
+    local cz = clampNum(refZ, -512, 1535)
+    local kx = floor((cx + 4096) * 4 + 0.5)
+    local ky = floor((cy + 4096) * 4 + 0.5)
+    local kz = floor((cz + 512) * 2 + 0.5)
     return (kx * 32768 + ky) * 4096 + kz
+end
+
+local function pruneExpiredCache(tick)
+    for k, entry in pairs(surfaceCache) do
+        local ttl = entry.valid and HIT_CACHE_TTL_MS or MISS_CACHE_TTL_MS
+        if (tick - entry.tick) > ttl then
+            surfaceCache[k] = nil
+            surfaceCacheCount = surfaceCacheCount - 1
+        end
+    end
 end
 
 local function normalizeNormal(rnx, rny, rnz)
@@ -98,8 +117,11 @@ function MtaRaceSurface.sample(x, y, refZ, nowMs, skipRaycast)
     local z, nx, ny, nz, isValid = performSurfaceRaycast(x, y, refZ)
 
     if surfaceCacheCount > 2048 then
-        surfaceCache = {}
-        surfaceCacheCount = 0
+        pruneExpiredCache(tick)
+        if surfaceCacheCount > 2048 then
+            surfaceCache = {}
+            surfaceCacheCount = 0
+        end
     end
     if not surfaceCache[key] then
         surfaceCacheCount = surfaceCacheCount + 1

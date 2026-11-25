@@ -6,10 +6,7 @@ local radarPingStart = 0
 local isHudHooked = false
 local goUntilTick = 0
 local GO_SHOW_MS = 900
-
-local function P(n)
-    return MtaRaceUi.px(n)
-end
+local rowFonts = { sm = "default", mono = "default" }
 
 local function fadeMs()
     return MtaRaceTheme.hud.fadeMs or 160
@@ -42,26 +39,27 @@ local function getAbandonText(abandonMode, remainSec)
     return string.format("Fora do veículo — volte em %ds", remainSec)
 end
 
-local function drawMeterRow(cx, y, w, label, valueText, ratio, fillName, valueColorName, fonts, mult)
-    local rowH = P(18)
+local function drawMeterRow(cx, y, w, label, valueText, ratio, fillName, valueColorName, fonts, mult, scale)
+    local rowH = MtaRaceUi.px(18, scale)
     local x = cx - math.floor(w / 2)
     MtaRaceUi.label(label, x, y, math.floor(w / 2), rowH - 4, "inkDim", 255 * mult, fonts.sm, "left", "center")
     MtaRaceUi.label(valueText, x + math.floor(w / 2), y, math.floor(w / 2), rowH - 4, valueColorName or "ink", 255 * mult, fonts.mono, "right", "center")
     MtaRaceUi.meter(x, y + rowH - 3, w, ratio, fillName, mult, 2)
 end
 
-local function renderGo(now, screenW, screenH)
+local function renderGo(now, screenW, screenH, scale)
     local t = (goUntilTick - now) / GO_SHOW_MS
     local a = math.min(1, MtaRaceUi.fadeAlpha(goUntilTick - GO_SHOW_MS, now, fadeMs()), math.min(1, t * 3))
     local font = MtaRaceFonts.get("displayHuge")
     local y = math.floor(screenH * MtaRaceTheme.hud.topOffsetRatio)
-    MtaRaceUi.label("GO", 0, y, screenW, P(84), "signal", 255 * a, font, "center", "center", 1.0, true)
+    MtaRaceUi.label("GO", 0, y, screenW, MtaRaceUi.px(84, scale), "signal", 255 * a, font, "center", "center", 1.0, true)
 end
 
-local function renderCountdown(now, screenW, screenH)
+local function renderCountdown(now, screenW, screenH, scale)
     local fHuge = MtaRaceFonts.get("displayHuge")
     local fReg = MtaRaceFonts.get("uiReg")
     local fSm = MtaRaceFonts.get("uiSm")
+    local P = function(n) return MtaRaceUi.px(n, scale) end
 
     local totalSec = math.max(1, hudState.countdownSec or 5)
     local remainMs = math.max(0, hudState.countdownEndTick - now)
@@ -104,16 +102,18 @@ local function renderCountdown(now, screenW, screenH)
 
     local vehicle = getPedOccupiedVehicle(localPlayer)
     if Config.UI.hudShowSeatbelt and isElement(vehicle) and MtaRaceUtils.vehicleSupportsSeatbelt(vehicle) and not MtaRaceUtils.isSeatbeltFastened(localPlayer, vehicle) then
-        MtaRaceUi.label("Aperte [X] para travar o cinto", 0, textY + P(20), screenW, P(18), "inkDim", 255 * masterA, fSm, "center", "center", 1.0, true)
+        local beltKey = Config.Race.seatbeltKeyLabel or "X"
+        MtaRaceUi.label("Aperte [" .. beltKey .. "] para travar o cinto", 0, textY + P(20), screenW, P(18), "inkDim", 255 * masterA, fSm, "center", "center", 1.0, true)
     end
 end
 
-local function renderRunning(now, screenW, screenH)
+local function renderRunning(now, screenW, screenH, scale)
     local fPos = MtaRaceFonts.get("displayLg")
     local fBold = MtaRaceFonts.get("uiBold")
     local fSm = MtaRaceFonts.get("uiSm")
     local fMono = MtaRaceFonts.get("monoMd")
     local fMonoSm = MtaRaceFonts.get("monoSm")
+    local P = function(n) return MtaRaceUi.px(n, scale) end
 
     local mult = MtaRaceUi.fadeAlpha(hudState.phaseTick, now, fadeMs())
 
@@ -143,8 +143,13 @@ local function renderRunning(now, screenW, screenH)
     MtaRaceUi.label(posText, panelX, y, panelW, posH, "brass", 255 * mult, fPos, "center", "center")
     y = y + posH
 
-    local elapsed = now - (hudState.raceStartTick or now)
-    local remainingMs = math.max(0, (hudState.timeLimitSec * 1000) - elapsed)
+    local remainingMs
+    if hudState.serverRemainingMs and hudState.serverSyncTick then
+        remainingMs = math.max(0, hudState.serverRemainingMs - (now - hudState.serverSyncTick))
+    else
+        local elapsed = now - (hudState.raceStartTick or now)
+        remainingMs = math.max(0, (hudState.timeLimitSec * 1000) - elapsed)
+    end
     local criticalMs = (Config.UI.hudCriticalTimeSec or 20) * 1000
     local timeName = remainingMs <= criticalMs and "signal" or "ink"
     MtaRaceUi.label(formatClockSec(remainingMs), panelX, y, panelW, timeH, timeName, 255 * mult, fMono, "center", "center")
@@ -161,20 +166,21 @@ local function renderRunning(now, screenW, screenH)
     MtaRaceUi.label(infoText, panelX, y, panelW, infoH, "inkDim", 255 * mult, fBold, "center", "center")
     y = y + infoH + gap
 
-    local fonts = { sm = fSm, mono = fMonoSm }
+    rowFonts.sm = fSm
+    rowFonts.mono = fMonoSm
     if showEngine then
-        local stats = MtaRaceUtils.getVehicleRealStats(vehicle)
-        local pct = MtaRaceUtils.clamp(tonumber(stats.engine) or 0, 0, 100)
+        local pct = MtaRaceUtils.getVehicleEnginePercent(vehicle)
         local name = getStatBarColorName(pct)
-        drawMeterRow(cx, y, meterW, "Motor", string.format("%d%%", math.floor(pct + 0.5)), pct / 100, name, "ink", fonts, mult)
+        drawMeterRow(cx, y, meterW, "Motor", string.format("%d%%", math.floor(pct + 0.5)), pct / 100, name, "ink", rowFonts, mult, scale)
         y = y + rowH
     end
     if showSeatbelt then
         local fastened = MtaRaceUtils.isSeatbeltFastened(localPlayer, vehicle)
         if fastened then
-            drawMeterRow(cx, y, meterW, "Cinto", "TRAVADO", 1, "ok", "ok", fonts, mult)
+            drawMeterRow(cx, y, meterW, "Cinto", "TRAVADO", 1, "ok", "ok", rowFonts, mult, scale)
         else
-            drawMeterRow(cx, y, meterW, "Cinto", "APERTE [X]", 0, "signal", "signal", fonts, mult)
+            local beltKey = Config.Race.seatbeltKeyLabel or "X"
+            drawMeterRow(cx, y, meterW, "Cinto", "APERTE [" .. beltKey .. "]", 0, "signal", "signal", rowFonts, mult, scale)
         end
         y = y + rowH
     end
@@ -186,12 +192,12 @@ local function renderRunning(now, screenW, screenH)
     local alertY = blockTop - P(8)
     local alertH = P(18)
     if hudState.abandonEndTick and now < hudState.abandonEndTick then
-        local remainMs = hudState.abandonEndTick - now
-        local remainSec = math.max(1, math.ceil(remainMs / 1000))
-        local total = math.max(1, hudState.abandonTotalMs or remainMs)
+        local abandonRemainMs = hudState.abandonEndTick - now
+        local remainSec = math.max(1, math.ceil(abandonRemainMs / 1000))
+        local total = math.max(1, hudState.abandonTotalMs or abandonRemainMs)
         local a = MtaRaceUi.fadeAlpha(hudState.abandonStartTick, now, fadeMs())
         local barY = alertY - 2
-        MtaRaceUi.meter(cx - math.floor(meterW / 2), barY, meterW, remainMs / total, "signal", a, 2)
+        MtaRaceUi.meter(cx - math.floor(meterW / 2), barY, meterW, abandonRemainMs / total, "signal", a, 2)
         MtaRaceUi.label(getAbandonText(hudState.abandonMode, remainSec), 0, barY - alertH - P(2), screenW, alertH, "signal", 255 * a, fBold, "center", "center", 1.0, true)
         alertY = barY - alertH - P(10)
     end
@@ -209,19 +215,20 @@ local function renderHud()
 
     local now = getTickCount()
     local screenW, screenH = guiGetScreenSize()
+    local scale = MtaRaceUi.scale(screenH)
 
     if hudState.phase == "countdown" then
-        renderCountdown(now, screenW, screenH)
+        renderCountdown(now, screenW, screenH, scale)
         return
     end
 
     if now < goUntilTick then
-        renderGo(now, screenW, screenH)
+        renderGo(now, screenW, screenH, scale)
     end
-    renderRunning(now, screenW, screenH)
+    renderRunning(now, screenW, screenH, scale)
 end
 
-function MtaRaceHud.startCountdown(countdownSec, totalLaps, totalCps, timeLimitSec)
+function MtaRaceHud.startCountdown(countdownSec, totalLaps, totalCps, timeLimitSec, initialTotalRacers)
     local now = getTickCount()
     goUntilTick = 0
     hudState = {
@@ -231,12 +238,14 @@ function MtaRaceHud.startCountdown(countdownSec, totalLaps, totalCps, timeLimitS
         countdownEndTick = now + (countdownSec * 1000),
         raceStartTick = now + (countdownSec * 1000),
         timeLimitSec = timeLimitSec,
+        serverRemainingMs = nil,
+        serverSyncTick = nil,
         lap = 1,
         totalLaps = totalLaps,
         cp = 1,
         totalCps = totalCps,
         position = 1,
-        totalRacers = 1,
+        totalRacers = initialTotalRacers or 1,
         abandonEndTick = nil,
         abandonStartTick = nil,
         abandonTotalMs = nil,
@@ -265,7 +274,7 @@ function MtaRaceHud.setRunning()
     goUntilTick = now + GO_SHOW_MS
 end
 
-function MtaRaceHud.updateProgress(lap, cp, position, totalRacers)
+function MtaRaceHud.updateProgress(lap, cp, position, totalRacers, remainingMs)
     if not hudState then
         return
     end
@@ -273,6 +282,10 @@ function MtaRaceHud.updateProgress(lap, cp, position, totalRacers)
     hudState.cp = cp or hudState.cp
     hudState.position = position or hudState.position
     hudState.totalRacers = totalRacers or hudState.totalRacers
+    if remainingMs ~= nil then
+        hudState.serverRemainingMs = remainingMs
+        hudState.serverSyncTick = getTickCount()
+    end
 end
 
 function MtaRaceHud.stop()

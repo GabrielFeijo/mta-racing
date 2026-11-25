@@ -3,6 +3,22 @@ MtaRaceBuilder = {}
 local active = false
 local draft = nil
 local previewBlips = {}
+local undoStack = {}
+local cachedDistKm = 0
+local cachedItems = nil
+local cachedItemsScreenH = 0
+
+local function isInputBlocked()
+    return isChatBoxInputActive() or isConsoleActive() or isCursorShowing()
+end
+
+local function refreshBuilderMetrics()
+    if not draft then
+        cachedDistKm = 0
+        return
+    end
+    cachedDistKm = MtaRaceUtils.calculatePathDistanceKm(draft.checkpoints, draft.mode == "circuit")
+end
 
 local function clearPreviewElements()
     for _, el in ipairs(previewBlips) do
@@ -23,8 +39,10 @@ local function rebuildPreviewElements()
 
     for idx, cp in ipairs(draft.checkpoints) do
         local b = createBlip(cp.x, cp.y, cp.z, Config.WorldVisuals.checkpointBlipIcon, 1, cpColor[1], cpColor[2], cpColor[3], 220, 1, blipDist)
-        setElementData(b, "blipName", "CP #" .. idx)
-        table.insert(previewBlips, b)
+        if isElement(b) then
+            setElementData(b, "blipName", "CP #" .. idx, false)
+            table.insert(previewBlips, b)
+        end
     end
 end
 
@@ -41,53 +59,74 @@ local function getCurrentPose()
     }
 end
 
-local function drawKeycapItem(x, y, keyStr, descStr, keyFont, descFont)
-    local keyW = math.max(24, dxGetTextWidth(keyStr, 1.0, keyFont) + 12)
-    local descW = dxGetTextWidth(descStr, 1.0, descFont)
-    dxDrawRectangle(x, y, keyW, 20, MtaRaceTheme.rgba("signal", 38))
-    dxDrawRectangle(x, y, keyW, 2, MtaRaceTheme.rgba("signal", 220))
-    dxDrawText(keyStr, x, y, x + keyW, y + 20, MtaRaceTheme.rgba("ink", 255), 1.0, keyFont, "center", "center")
-    dxDrawText(descStr, x + keyW + 6, y, x + keyW + 6 + descW, y + 20, MtaRaceTheme.rgba("inkDim", 235), 1.0, descFont, "left", "center")
-    return keyW + descW + 22
+local function getKeycapItems(scale, keyFont, descFont, screenH)
+    if cachedItems and cachedItemsScreenH == screenH then
+        return cachedItems.list, cachedItems.totalW
+    end
+
+    local k = Config.Keys
+    local specs = {
+        { string.upper(k.builderAddCp), "+CP" },
+        { string.upper(k.builderAddGrid), "+Grid" },
+        { string.upper(k.builderUndo), "Desfazer" },
+        { string.upper(k.builderToggleMode), "Modo" },
+        { string.upper(k.builderFinish), "Concluir" },
+        { string.upper(k.builderCancel == "backspace" and "Back" or k.builderCancel), "Cancelar" },
+    }
+
+    local list = {}
+    local totalW = 0
+    local gapItem = MtaRaceUi.px(18, scale)
+    local padKey = MtaRaceUi.px(12, scale)
+    local minKeyW = MtaRaceUi.px(24, scale)
+    local keyDescGap = MtaRaceUi.px(6, scale)
+
+    for idx, spec in ipairs(specs) do
+        local keyW = math.max(minKeyW, math.ceil(dxGetTextWidth(spec[1], 1.0, keyFont)) + padKey)
+        local descW = math.ceil(dxGetTextWidth(spec[2], 1.0, descFont))
+        local itemW = keyW + keyDescGap + descW
+        list[idx] = { key = spec[1], desc = spec[2], keyW = keyW, descW = descW, itemW = itemW }
+        totalW = totalW + itemW + (idx < #specs and gapItem or 0)
+    end
+
+    cachedItems = { list = list, totalW = totalW, gapItem = gapItem, keyDescGap = keyDescGap }
+    cachedItemsScreenH = screenH
+    return list, totalW
 end
 
-local function renderBuilderHud(cps, isLoop, screenW, screenH)
+local function renderBuilderHud(cps, screenW, screenH)
+    local scale = MtaRaceUi.scale(screenH)
+    local P = function(n) return MtaRaceUi.px(n, scale) end
     local headFont = MtaRaceFonts.get("displayMd")
     local keyFont = MtaRaceFonts.get("uiBold")
     local descFont = MtaRaceFonts.get("uiReg")
 
-    local barW = math.min(790, screenW - 32)
-    local barH = 74
+    local barW = math.min(P(780), screenW - P(32))
+    local barH = P(74)
     local barX = math.floor((screenW - barW) / 2)
-    local barY = screenH - barH - 26
+    local barY = screenH - barH - P(26)
 
-    dxDrawRectangle(barX, barY, barW, barH, MtaRaceTheme.rgba("bg1", 235))
-    dxDrawRectangle(barX, barY, barW, 3, MtaRaceTheme.rgba("signal", 255))
-    dxDrawRectangle(barX, barY + barH - 1, barW, 1, MtaRaceTheme.rgba("line", 255))
+    MtaRaceUi.panel(barX, barY, barW, barH, "bg1", 235, "line", 1.0, 255)
+    dxDrawRectangle(barX, barY, barW, 2, MtaRaceTheme.rgba("signal", 255))
 
-    local distKm = MtaRaceUtils.calculatePathDistanceKm(cps, isLoop)
+    local modeLabel = draft.mode == "circuit" and "Circuito" or "Arrancada"
     local header = string.format(
-        "TRACK STUDIO 3D   •   MODO: %s   •   CPs: %02d   •   GRID: %02d   •   TRAÇADO: %.2f KM",
-        string.upper(draft.mode), #cps, #draft.startGrid, distKm
+        "Track Studio · %s · CPs %02d · Grid %02d · %.2f km",
+        modeLabel, #cps, #draft.startGrid, cachedDistKm
     )
-    dxDrawText(header, barX + 16, barY + 8, barX + barW - 16, barY + 34, MtaRaceTheme.rgba("ink", 255), 1.0, headFont, "center", "center")
+    MtaRaceUi.label(header, barX + P(16), barY + P(8), barW - P(32), P(26), "ink", 255, headFont, "center", "center")
 
-    local k = Config.Keys
-    local items = {
-        { string.upper(k.builderAddCp), "+CP" },
-        { string.upper(k.builderAddGrid), "+GRID" },
-        { string.upper(k.builderUndo), "DESFAZER" },
-        { string.upper(k.builderToggleMode), "MODO" },
-        { string.upper(k.builderFinish), "CONCLUIR" },
-        { string.upper(k.builderCancel), "CANCELAR" },
-    }
-    local totalW = 0
+    local items, totalW = getKeycapItems(scale, keyFont, descFont, screenH)
+    local cursorX = barX + math.floor((barW - totalW) / 2)
+    local keyY = barY + P(42)
+    local keyH = P(20)
+
     for _, item in ipairs(items) do
-        totalW = totalW + math.max(24, dxGetTextWidth(item[1], 1.0, keyFont) + 12) + dxGetTextWidth(item[2], 1.0, descFont) + 22
-    end
-    local cursorX = barX + math.floor((barW - (totalW - 16)) / 2)
-    for _, item in ipairs(items) do
-        cursorX = cursorX + drawKeycapItem(cursorX, barY + 42, item[1], item[2], keyFont, descFont)
+        MtaRaceUi.panel(cursorX, keyY, item.keyW, keyH, "bg2", 240, "lineStrong", 1.0, 255)
+        dxDrawRectangle(cursorX, keyY, item.keyW, 2, MtaRaceTheme.rgba("signal", 220))
+        MtaRaceUi.label(item.key, cursorX, keyY, item.keyW, keyH, "ink", 255, keyFont, "center", "center")
+        MtaRaceUi.label(item.desc, cursorX + item.keyW + cachedItems.keyDescGap, keyY, item.descW, keyH, "inkDim", 235, descFont, "left", "center")
+        cursorX = cursorX + item.itemW + cachedItems.gapItem
     end
 end
 
@@ -122,14 +161,17 @@ local function onBuilderRender()
 
     for idx, slot in ipairs(draft.startGrid) do
         local d = getDistanceBetweenPoints3D(cx, cy, cz, slot.x, slot.y, slot.z)
-        MtaRaceMarkers.drawGridBox(slot, idx, d, true)
+        MtaRaceMarkers.drawGridBox(slot, idx, d, true, nowMs)
     end
 
     local screenW, screenH = guiGetScreenSize()
-    renderBuilderHud(cps, isLoop, screenW, screenH)
+    renderBuilderHud(cps, screenW, screenH)
 end
 
 local function handleAddCheckpoint()
+    if not active or not draft or isInputBlocked() then
+        return
+    end
     local pose = getCurrentPose()
     table.insert(draft.checkpoints, {
         x = pose.x,
@@ -137,30 +179,63 @@ local function handleAddCheckpoint()
         z = pose.z,
         radius = Config.Race.checkpointRadius,
     })
+    table.insert(undoStack, "cp")
+    refreshBuilderMetrics()
     playSoundFrontEnd(Config.Builder.addCpSound or 43)
     rebuildPreviewElements()
 end
 
 local function handleAddGrid()
+    if not active or not draft or isInputBlocked() then
+        return
+    end
     local pose = getCurrentPose()
     table.insert(draft.startGrid, pose)
+    table.insert(undoStack, "grid")
     playSoundFrontEnd(Config.Builder.addGridSound or 42)
     rebuildPreviewElements()
 end
 
 local function handleUndo()
-    if #draft.checkpoints > 0 then
+    if not active or not draft or isInputBlocked() then
+        return
+    end
+    local lastKind = table.remove(undoStack)
+    if lastKind == "grid" and #draft.startGrid > 0 then
+        table.remove(draft.startGrid)
+    elseif lastKind == "cp" and #draft.checkpoints > 0 then
+        table.remove(draft.checkpoints)
+    elseif #draft.checkpoints > 0 then
         table.remove(draft.checkpoints)
     elseif #draft.startGrid > 0 then
         table.remove(draft.startGrid)
     end
+    refreshBuilderMetrics()
     playSoundFrontEnd(Config.Builder.undoSound or 41)
     rebuildPreviewElements()
 end
 
 local function handleToggleMode()
+    if not active or not draft or isInputBlocked() then
+        return
+    end
     draft.mode = draft.mode == "circuit" and "sprint" or "circuit"
+    refreshBuilderMetrics()
     playSoundFrontEnd(Config.Builder.addGridSound or 42)
+end
+
+local function handleFinishKey()
+    if isInputBlocked() then
+        return
+    end
+    MtaRaceBuilder.finish()
+end
+
+local function handleCancelKey()
+    if isInputBlocked() then
+        return
+    end
+    MtaRaceBuilder.cancel()
 end
 
 local function unbindBuilderKeys()
@@ -169,8 +244,8 @@ local function unbindBuilderKeys()
     unbindKey(k.builderAddGrid, "down", handleAddGrid)
     unbindKey(k.builderUndo, "down", handleUndo)
     unbindKey(k.builderToggleMode, "down", handleToggleMode)
-    unbindKey(k.builderFinish, "down", MtaRaceBuilder.finish)
-    unbindKey(k.builderCancel, "down", MtaRaceBuilder.cancel)
+    unbindKey(k.builderFinish, "down", handleFinishKey)
+    unbindKey(k.builderCancel, "down", handleCancelKey)
 end
 
 local function bindBuilderKeys()
@@ -179,8 +254,8 @@ local function bindBuilderKeys()
     bindKey(k.builderAddGrid, "down", handleAddGrid)
     bindKey(k.builderUndo, "down", handleUndo)
     bindKey(k.builderToggleMode, "down", handleToggleMode)
-    bindKey(k.builderFinish, "down", MtaRaceBuilder.finish)
-    bindKey(k.builderCancel, "down", MtaRaceBuilder.cancel)
+    bindKey(k.builderFinish, "down", handleFinishKey)
+    bindKey(k.builderCancel, "down", handleCancelKey)
 end
 
 function MtaRaceBuilder.isActive()
@@ -193,6 +268,9 @@ function MtaRaceBuilder.start(initialDraft)
     end
     local raceCfg = Config.Race
     local curCfg = Config.Currency
+    local rawEntry = initialDraft and initialDraft.entryCurrency
+    local rawPayout = initialDraft and initialDraft.payoutCurrency
+
     draft = {
         name = initialDraft and initialDraft.name or "",
         description = initialDraft and initialDraft.description or "",
@@ -202,12 +280,15 @@ function MtaRaceBuilder.start(initialDraft)
         minPlayers = initialDraft and tonumber(initialDraft.minPlayers) or raceCfg.defaultMinPlayers,
         maxPlayers = initialDraft and tonumber(initialDraft.maxPlayers) or raceCfg.defaultMaxPlayers,
         entryFee = initialDraft and tonumber(initialDraft.entryFee) or curCfg.defaultEntryFee,
-        entryCurrency = (initialDraft and initialDraft.entryCurrency == "dirty") and "dirty" or curCfg.defaultEntryCurrency,
-        payoutCurrency = (initialDraft and initialDraft.payoutCurrency == "clean") and "clean" or curCfg.defaultPayoutCurrency,
+        entryCurrency = (rawEntry == "clean" or rawEntry == "dirty") and rawEntry or curCfg.defaultEntryCurrency,
+        payoutCurrency = (rawPayout == "clean" or rawPayout == "dirty") and rawPayout or curCfg.defaultPayoutCurrency,
         checkpoints = initialDraft and initialDraft.checkpoints or {},
         startGrid = initialDraft and initialDraft.startGrid or {},
     }
 
+    undoStack = {}
+    cachedItems = nil
+    refreshBuilderMetrics()
     active = true
     rebuildPreviewElements()
     bindBuilderKeys()
@@ -221,6 +302,7 @@ function MtaRaceBuilder.finish()
     local finalized = draft
     active = false
     draft = nil
+    undoStack = {}
     unbindBuilderKeys()
     clearPreviewElements()
     removeEventHandler("onClientRender", root, onBuilderRender)
@@ -235,6 +317,7 @@ function MtaRaceBuilder.cancel()
     end
     active = false
     draft = nil
+    undoStack = {}
     unbindBuilderKeys()
     clearPreviewElements()
     removeEventHandler("onClientRender", root, onBuilderRender)

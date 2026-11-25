@@ -51,13 +51,15 @@ local function ensureAssets()
     local canUseDecalShader = fileExists("assets/shaders/asphalt-decal.fx")
 
     for key, spec in pairs(SVG_SOURCES) do
-        local tex = loadSvgTexture(spec.path, spec.w, spec.h)
-        textures[key] = tex
-        if spec.decal and isElement(tex) and canUseDecalShader then
-            local dsh = dxCreateShader("assets/shaders/asphalt-decal.fx")
-            if isElement(dsh) then
-                dxSetShaderValue(dsh, "gTexture", tex)
-                decalShaders[key] = dsh
+        if key ~= "finishArch" or Config.WorldVisuals.showFinishOverheadArch == true then
+            local tex = loadSvgTexture(spec.path, spec.w, spec.h)
+            textures[key] = tex
+            if spec.decal and isElement(tex) and canUseDecalShader then
+                local dsh = dxCreateShader("assets/shaders/asphalt-decal.fx")
+                if isElement(dsh) then
+                    dxSetShaderValue(dsh, "gTexture", tex)
+                    decalShaders[key] = dsh
+                end
             end
         end
     end
@@ -331,7 +333,7 @@ function MtaRaceMarkers.drawNextPreview(nextCp, followingCp, cpRef, distFromCam,
     drawGatePylon(gx2, gy2, gz2, 1.35, 0.62, pCol)
 end
 
-function MtaRaceMarkers.drawGridBox(slot, index, distFromCam, showLabel)
+function MtaRaceMarkers.drawGridBox(slot, index, distFromCam, showLabel, nowMs)
     if not slot or distFromCam > 220 then
         return
     end
@@ -341,12 +343,12 @@ function MtaRaceMarkers.drawGridBox(slot, index, distFromCam, showLabel)
     local r = rad(tonumber(slot.rot) or 0)
     local dirX, dirY = -sin(r), cos(r)
     local col = tocolor(255, 255, 255, 240)
-    local nowMs = getTickCount()
+    local tick = nowMs or getTickCount()
 
-    drawSlopedDecal(slot.x, slot.y, slot.z, dirX, dirY, 2.55, 2.55, "gridBox", col, nowMs, skipRaycast)
+    drawSlopedDecal(slot.x, slot.y, slot.z, dirX, dirY, 2.55, 2.55, "gridBox", col, tick, skipRaycast)
 
     if showLabel and distFromCam < 90 then
-        local gz = MtaRaceSurface.sample(slot.x, slot.y, slot.z, nowMs, skipRaycast)
+        local gz = MtaRaceSurface.sample(slot.x, slot.y, slot.z, tick, skipRaycast)
         drawFloatingTag(slot.x, slot.y, gz + 1.15, string.format("P%d", index), nil)
     end
 end
@@ -392,10 +394,6 @@ function MtaRaceMarkers.drawVendorBeacon(cfg, nowMs, isNear)
     local alpha = isNear and 250 or 230
     drawSlopedDecal(cfg.x, cfg.y, cfg.z, 1, 0, radius, radius * 2.0, "vendorSeal", tocolor(255, 255, 255, alpha), nowMs, false)
 end
-
-addEventHandler("onClientResourceStart", resourceRoot, function()
-    ensureAssets()
-end)
 
 addEventHandler("onClientResourceStop", resourceRoot, function()
     destroyAssets()

@@ -10,14 +10,14 @@ local function hudCfg()
     return (MtaRaceTheme and MtaRaceTheme.hud) or { baselineHeight = 1080, scaleMin = 0.8, scaleMax = 1.3, fadeMs = 160 }
 end
 
-function MtaRaceUi.scale()
-    local _, h = guiGetScreenSize()
+function MtaRaceUi.scale(screenH)
+    local h = screenH or select(2, guiGetScreenSize())
     local cfg = hudCfg()
     return clamp(h / (cfg.baselineHeight or 1080), cfg.scaleMin or 0.8, cfg.scaleMax or 1.3)
 end
 
-function MtaRaceUi.px(n)
-    return math.floor((tonumber(n) or 0) * MtaRaceUi.scale() + 0.5)
+function MtaRaceUi.px(n, scale)
+    return math.floor((tonumber(n) or 0) * (scale or MtaRaceUi.scale()) + 0.5)
 end
 
 function MtaRaceUi.easeOutCubic(t)

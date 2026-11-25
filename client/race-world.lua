@@ -11,12 +11,12 @@ local countdownTimer = nil
 local isPreRenderHooked = false
 local isRenderHooked = false
 
-local prevVehiclePos = nil
+local prevVehiclePos = { x = 0, y = 0, z = 0 }
+local hasPrevVehiclePos = false
 local awaitingAckCp = nil
 local awaitingAckLap = nil
 local awaitingRetryCount = 0
 local lastHitSendTick = 0
-local lastSoundKey = nil
 
 local function getControlledVehicle()
     local vehicle = getPedOccupiedVehicle(localPlayer)
@@ -41,11 +41,14 @@ end
 local function syncPrevPositionToVehicle()
     local vehicle = getControlledVehicle()
     if not vehicle then
-        prevVehiclePos = nil
+        hasPrevVehiclePos = false
         return
     end
     local vx, vy, vz = getElementPosition(vehicle)
-    prevVehiclePos = { x = vx, y = vy, z = vz }
+    prevVehiclePos.x = vx
+    prevVehiclePos.y = vy
+    prevVehiclePos.z = vz
+    hasPrevVehiclePos = true
 end
 
 local function computeClientHitRadius(cp, vehicle)
@@ -167,7 +170,13 @@ local function dispatchCheckpointHit(isRetryOnly)
         return
     end
     if isRetryOnly then
-        if not samePending or awaitingRetryCount >= 6 then
+        if not samePending then
+            return
+        end
+        if awaitingRetryCount >= 10 then
+            awaitingAckCp = nil
+            awaitingAckLap = nil
+            awaitingRetryCount = 0
             return
         end
         awaitingRetryCount = awaitingRetryCount + 1
@@ -179,12 +188,6 @@ local function dispatchCheckpointHit(isRetryOnly)
     awaitingAckCp = currentCp
     lastHitSendTick = now
 
-    local soundKey = tostring(currentLap) .. ":" .. tostring(currentCp)
-    if lastSoundKey ~= soundKey then
-        lastSoundKey = soundKey
-        playSoundFrontEnd(Config.WorldVisuals.checkpointHitSound or 43)
-    end
-
     triggerServerEvent("mta_racing:checkpointHit", localPlayer, currentCp)
 end
 
@@ -195,7 +198,7 @@ local function onRacePreRender()
 
     local vehicle = getControlledVehicle()
     if not vehicle then
-        prevVehiclePos = nil
+        hasPrevVehiclePos = false
         return
     end
 
@@ -203,7 +206,7 @@ local function onRacePreRender()
     local cp = raceData.checkpoints[currentCp]
     if cp then
         local ax, ay, az = vx, vy, vz
-        if prevVehiclePos then
+        if hasPrevVehiclePos then
             ax, ay, az = prevVehiclePos.x, prevVehiclePos.y, prevVehiclePos.z
         end
 
@@ -218,7 +221,10 @@ local function onRacePreRender()
         end
     end
 
-    prevVehiclePos = { x = vx, y = vy, z = vz }
+    prevVehiclePos.x = vx
+    prevVehiclePos.y = vy
+    prevVehiclePos.z = vz
+    hasPrevVehiclePos = true
 end
 
 local function onRaceRenderWorld()
@@ -235,7 +241,7 @@ local function onRaceRenderWorld()
     if racePhase == "countdown" and raceData.startGrid then
         for idx, slot in ipairs(raceData.startGrid) do
             local d = getDistanceBetweenPoints3D(cx, cy, cz, slot.x, slot.y, slot.z)
-            MtaRaceMarkers.drawGridBox(slot, idx, d, true)
+            MtaRaceMarkers.drawGridBox(slot, idx, d, true, nowMs)
         end
     end
 
@@ -298,7 +304,6 @@ addEventHandler("mta_racing:startClientRace", root, function(payload)
     awaitingAckLap = nil
     awaitingRetryCount = 0
     lastHitSendTick = 0
-    lastSoundKey = nil
 
     if isTimer(countdownTimer) then
         killTimer(countdownTimer)
@@ -314,7 +319,7 @@ addEventHandler("mta_racing:startClientRace", root, function(payload)
         isRenderHooked = true
     end
 
-    MtaRaceHud.startCountdown(payload.countdownSec, payload.laps, #payload.checkpoints, payload.timeLimitSec)
+    MtaRaceHud.startCountdown(payload.countdownSec, payload.laps, #payload.checkpoints, payload.timeLimitSec, payload.totalRacers)
     spawnActiveCheckpoint()
     playSoundFrontEnd(Config.WorldVisuals.countdownTickSound or 44)
 
@@ -337,13 +342,14 @@ addEventHandler("mta_racing:advanceCheckpoint", root, function(nextLap, nextCp)
     lastHitSendTick = 0
     currentLap = nextLap
     currentCp = nextCp
+    playSoundFrontEnd(Config.WorldVisuals.checkpointHitSound or 43)
     spawnActiveCheckpoint()
     MtaRaceHud.updateProgress(currentLap, currentCp)
 end)
 
 addEvent("mta_racing:raceProgress", true)
 addEventHandler("mta_racing:raceProgress", root, function(progress)
-    if not progress or not progress.standings then
+    if not raceData or not progress or progress.runId ~= raceData.runId or not progress.standings then
         return
     end
     local myCharId = tonumber(getElementData(localPlayer, "char:id")) or 0
@@ -354,11 +360,19 @@ addEventHandler("mta_racing:raceProgress", root, function(progress)
             break
         end
     end
-    MtaRaceHud.updateProgress(currentLap, currentCp, myPos, #progress.standings)
+    MtaRaceHud.updateProgress(currentLap, currentCp, myPos, #progress.standings, progress.remainingMs)
 end)
 
 addEvent("mta_racing:stopClientRace", true)
 addEventHandler("mta_racing:stopClientRace", root, function()
+    if racePhase == "running" and raceData and raceData.checkpoints then
+        local totalCps = #raceData.checkpoints
+        local totalLaps = raceData.mode == "circuit" and (raceData.laps or 1) or 1
+        if currentLap == totalLaps and currentCp == totalCps and awaitingAckCp == totalCps then
+            playSoundFrontEnd(Config.WorldVisuals.checkpointHitSound or 43)
+        end
+    end
+
     if isTimer(countdownTimer) then
         killTimer(countdownTimer)
         countdownTimer = nil
@@ -374,12 +388,11 @@ addEventHandler("mta_racing:stopClientRace", root, function()
     clearMarkersAndBlips()
     raceData = nil
     racePhase = "idle"
-    prevVehiclePos = nil
+    hasPrevVehiclePos = false
     awaitingAckCp = nil
     awaitingAckLap = nil
     awaitingRetryCount = 0
     lastHitSendTick = 0
-    lastSoundKey = nil
     MtaRaceHud.stop()
 end)
 
