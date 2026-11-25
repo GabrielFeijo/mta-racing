@@ -55,6 +55,10 @@ export function Select<T extends string | number = string | number>({
   const selectedIndex = options.findIndex((opt) => opt.value === value);
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : null;
   const isDisabled = disabled || options.length === 0;
+  const optionsRef = useRef(options);
+  const selectedIndexRef = useRef(selectedIndex);
+  optionsRef.current = options;
+  selectedIndexRef.current = selectedIndex;
 
   useEffect(() => {
     if (isDisabled && open) {
@@ -103,10 +107,12 @@ export function Select<T extends string | number = string | number>({
   useEffect(() => {
     if (!open) return;
 
+    const currentOptions = optionsRef.current;
+    const currentSelIdx = selectedIndexRef.current;
     const initialIdx =
-      selectedIndex >= 0 && !options[selectedIndex]?.disabled
-        ? selectedIndex
-        : options.findIndex((opt) => !opt.disabled);
+      currentSelIdx >= 0 && !currentOptions[currentSelIdx]?.disabled
+        ? currentSelIdx
+        : currentOptions.findIndex((opt) => !opt.disabled);
     setHighlightedIndex(initialIdx);
 
     const handleMouseDown = (event: MouseEvent) => {
@@ -132,14 +138,16 @@ export function Select<T extends string | number = string | number>({
     window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', handleClose);
     window.addEventListener('blur', handleClose);
+    window.addEventListener('mta:escape', handleClose);
 
     return () => {
       document.removeEventListener('mousedown', handleMouseDown, true);
       window.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', handleClose);
       window.removeEventListener('blur', handleClose);
+      window.removeEventListener('mta:escape', handleClose);
     };
-  }, [open, options, selectedIndex]);
+  }, [open]);
 
   const moveHighlight = (step: 1 | -1) => {
     if (options.length === 0) return;
@@ -265,7 +273,7 @@ export function Select<T extends string | number = string | number>({
               maxWidth: coords.maxWidth,
               maxHeight: coords.maxHeight,
             }}
-            className="fixed z-50 overflow-y-auto rounded-sm border border-line-strong bg-bg1 py-1 shadow-[0_12px_28px_rgba(0,0,0,0.65)]"
+            className="fixed z-50 overflow-y-auto rounded-sm border border-line-strong bg-bg1 py-1"
           >
             {options.map((opt, idx) => {
               const isSelected = opt.value === value;

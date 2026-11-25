@@ -1,6 +1,6 @@
 import { X, Siren } from 'lucide-react';
 import type { RunDetailsPayload } from '@/types/racing';
-import { RESULT_STATUS_META, formatCurrencyLabel, formatDurationMs, formatMoney } from '@/lib/formatters';
+import { BET_STATUS_META, RESULT_STATUS_META, formatCurrencyLabel, formatDurationMs, formatMoney } from '@/lib/formatters';
 import { Button, EmptyState, Table, Tag } from '@/components/ui';
 
 interface RaceDetailsModalProps {
@@ -15,8 +15,11 @@ export function RaceDetailsModal({ details, loading, onClose }: RaceDetailsModal
   const finishers = details?.results.filter((r) => r.status === 'finished').slice(0, 3) ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg0/80 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line-strong bg-bg1">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg0/80 p-4" onClick={onClose}>
+      <div
+        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line-strong bg-bg1"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3">
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
@@ -133,19 +136,22 @@ export function RaceDetailsModal({ details, loading, onClose }: RaceDetailsModal
                     Apostas ({details.bets.length})
                   </div>
                   <div className="divide-y divide-line/60 text-[13px]">
-                    {details.bets.map((b, idx) => (
-                      <div key={idx} className="flex items-center justify-between px-4 py-2">
-                        <span className="text-ink-dim">
-                          <span className="text-ink">{b.bettor_name}</span> → <span className="text-ink">{b.target_name}</span>
-                        </span>
-                        <div className="flex items-center gap-3 font-mono tabular-nums">
-                          <span className="text-ink-dim">{formatMoney(b.amount)}</span>
-                          <span className={b.status === 'won' ? 'text-brass' : 'text-ink-faint'}>
-                            {b.status === 'won' ? `Retorno ${formatMoney(b.payout)}` : b.status}
+                    {details.bets.map((b, idx) => {
+                      const betMeta = BET_STATUS_META[b.status] ?? BET_STATUS_META.pending;
+                      return (
+                        <div key={idx} className="flex items-center justify-between px-4 py-2">
+                          <span className="text-ink-dim">
+                            <span className="text-ink">{b.bettor_name}</span> → <span className="text-ink">{b.target_name}</span>
                           </span>
+                          <div className="flex items-center gap-3 font-mono tabular-nums">
+                            <span className="text-ink-dim">{formatMoney(b.amount)}</span>
+                            <Tag tone={betMeta.tone}>
+                              {b.status === 'won' ? `Retorno ${formatMoney(b.payout)}` : betMeta.label}
+                            </Tag>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

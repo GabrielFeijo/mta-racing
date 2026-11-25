@@ -66,13 +66,16 @@ export function OverviewTab({ snapshot, onSelectRun, onGoToLobbies }: OverviewTa
         ) : (
           <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-2">
             {snapshot.liveRuns.map((run) => {
-              const remain = Math.max(0, run.remainingSec - tickOffset);
+              const isCountdown = run.status === 'countdown';
+              const remain = isCountdown ? run.remainingSec : Math.max(0, run.remainingSec - tickOffset);
               return (
                 <div key={run.id} className="rounded-md border border-line bg-bg2 p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-2xs">
-                        <span className="font-mono tabular-nums text-signal">Ao vivo #{run.id}</span>
+                        <span className="font-mono tabular-nums text-signal">
+                          {isCountdown ? `Contagem #${run.id}` : `Ao vivo #${run.id}`}
+                        </span>
                         <Tag tone={run.payoutCurrency === 'dirty' ? 'warn' : 'ok'}>
                           Prêmio {run.payoutCurrency === 'dirty' ? 'sujo' : 'limpo'}
                         </Tag>
@@ -94,8 +97,8 @@ export function OverviewTab({ snapshot, onSelectRun, onGoToLobbies }: OverviewTa
                   </div>
 
                   <div className="mt-3 space-y-1 border-t border-line pt-2">
-                    {run.participants.map((p) => (
-                      <div key={p.charId} className="flex items-center justify-between text-xs">
+                    {run.participants.map((p, idx) => (
+                      <div key={`${p.charId}-${idx}`} className="flex items-center justify-between text-xs">
                         <span className="text-ink">
                           {p.name} <span className="text-ink-faint">{p.vehicleName}</span>
                         </span>
@@ -173,7 +176,7 @@ export function OverviewTab({ snapshot, onSelectRun, onGoToLobbies }: OverviewTa
                       <span className="truncate text-[13px] font-medium text-ink">{run.circuit_name}</span>
                     </div>
                     <div className="text-2xs text-ink-dim">
-                      {run.winner_name || 'Todos DNF'} · {run.participant_count} pilotos
+                      {run.winner_name || (run.status === 'cancelled' ? 'Cancelada' : 'Todos DNF')} · {run.participant_count} pilotos
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 text-right">

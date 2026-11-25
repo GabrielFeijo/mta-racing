@@ -6,10 +6,11 @@ interface TopRacersChartProps {
   topRacers: TopRacerRow[];
 }
 
-const C_BRASS = '#C8A455';
-const C_DIM = '#A29F94';
-const C_FAINT = '#6B695F';
-const C_LINE = '#2C2E33';
+const C_BRASS = 'rgb(var(--c-brass))';
+const C_DIM = 'rgb(var(--c-ink-dim))';
+const C_FAINT = 'rgb(var(--c-ink-faint))';
+const C_LINE = 'rgb(var(--c-line))';
+const C_INK = 'rgb(var(--c-ink))';
 
 function computeYAxisTicks(maxVal: number): { topTick: number; ticks: number[] } {
   const safeMax = Math.max(1, Math.ceil(maxVal));
@@ -123,7 +124,7 @@ export function TopRacersChart({ topRacers }: TopRacersChartProps) {
                   x={groupCenterX}
                   y={baseY + 16}
                   textAnchor="middle"
-                  fill={isHovered ? '#ECE8DC' : C_DIM}
+                  fill={isHovered ? C_INK : C_DIM}
                   fontSize="10"
                 >
                   {item.name}

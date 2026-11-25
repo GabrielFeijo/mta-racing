@@ -29,13 +29,21 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
   const minSideBet = config?.minSideBet ?? 500;
   const maxSideBet = config?.maxSideBet ?? 1000000;
   const blockPolice = config?.blockPoliceFromJoining ?? true;
+  const requireIntactTires = config?.requireIntactTiresToJoin ?? true;
   const allowParticipantBetting = config?.allowParticipantBetting ?? false;
 
-  const canJoinVehicle = Boolean(profile.vehicle?.eligible) && (profile.vehicle?.health ?? 0) >= minHealth;
+  const hasIntactTires = !requireIntactTires || (profile.vehicle?.stats.tires ?? 100) >= 100;
+  const hasMinHealth = (profile.vehicle?.health ?? 0) >= minHealth;
+  const canJoinVehicle = Boolean(profile.vehicle?.eligible) && hasMinHealth && hasIntactTires;
   const hasTicket = requiredTickets <= 0 || profile.tickets >= requiredTickets;
   const isInActiveRun = Boolean(profile.activeRunId);
   const isPoliceBlocked = blockPolice && Boolean(profile.isPolice);
   const canEnterRace = hasTicket && canJoinVehicle && !isInActiveRun && !isPoliceBlocked;
+
+  const selectedCurrencyBalance = selectedCircuit
+    ? (selectedCircuit.entryCurrency === 'dirty' ? profile.dirtyMoney : profile.cleanMoney)
+    : 0;
+  const hasCreateBalance = !selectedCircuit || selectedCurrencyBalance >= selectedCircuit.entryFee;
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
@@ -65,8 +73,19 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
           {!canJoinVehicle && (
             <NoticeBanner tone="signal">
               {profile.vehicle
-                ? profile.vehicle.reason || 'Veículo com saúde crítica para correr.'
+                ? (!profile.vehicle.eligible
+                    ? profile.vehicle.reason
+                    : !hasMinHealth
+                      ? 'Motor muito danificado! Procure um mecânico antes de correr.'
+                      : 'Seu veículo está com pneu furado.')
                 : 'Entre como motorista em um carro ou moto elegível para abrir ou entrar em corridas.'}
+            </NoticeBanner>
+          )}
+
+          {selectedCircuit && !hasCreateBalance && (
+            <NoticeBanner tone="warn">
+              Saldo insuficiente em {currencyLabel(selectedCircuit.entryCurrency).toLowerCase()} (necessário{' '}
+              {formatMoney(selectedCircuit.entryFee)}).
             </NoticeBanner>
           )}
 
@@ -115,7 +134,7 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
                 variant="primary"
                 icon={Flag}
                 className="w-full"
-                disabled={!canEnterRace}
+                disabled={!canEnterRace || !hasCreateBalance}
                 onClick={() => sendMtaAction('createRun', { circuitId: selectedCircuit.id })}
               >
                 {isInActiveRun ? `Já inscrito na sala #${profile.activeRunId}` : 'Abrir sala e reservar grid'}
@@ -151,6 +170,7 @@ export function LobbiesTab({ snapshot }: LobbiesTabProps) {
               run={run}
               profile={profile}
               canEnterRace={canEnterRace}
+              isPoliceBlocked={isPoliceBlocked}
               minSideBet={minSideBet}
               maxSideBet={maxSideBet}
               allowParticipantBetting={allowParticipantBetting}

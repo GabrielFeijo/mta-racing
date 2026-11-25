@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, Compass, Flag, History, RefreshCw, Trophy, X } from 'lucide-react';
 import type {
   ActionFeedback,
@@ -36,12 +36,27 @@ export default function App() {
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
 
+  const pendingDetailsRunIdRef = useRef<number | null>(null);
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current = loadingDetails || selectedRunDetails !== null;
+
   useEffect(() => {
     const unsubscribe = subscribeMtaMessages((msg) => {
       if (msg.type === 'snapshot') {
         setSnapshot(msg.data);
+      } else if (msg.type === 'liveState') {
+        setSnapshot((prev) => (prev ? { ...prev, ...msg.data } : prev));
       } else if (msg.type === 'runDetails') {
+        if (pendingDetailsRunIdRef.current === null) return;
+        const expectedRunId = pendingDetailsRunIdRef.current;
+        pendingDetailsRunIdRef.current = null;
         setLoadingDetails(false);
+        if (!msg.data) {
+          setSelectedRunDetails(null);
+          setFeedback({ ok: false, message: `Não foi possível carregar os detalhes da bateria #${expectedRunId}.` });
+          return;
+        }
+        if (msg.data.run.id !== expectedRunId) return;
         setSelectedRunDetails(msg.data);
       } else if (msg.type === 'feedback') {
         setFeedback(msg.data);
@@ -52,10 +67,22 @@ export default function App() {
       } else if (msg.type === 'builderDraft') {
         setBuilderDraft(msg.data);
         setActiveTab('studio');
+      } else if (msg.type === 'escapePressed') {
+        if (document.querySelector('[role="listbox"]')) {
+          window.dispatchEvent(new Event('mta:escape'));
+          return;
+        }
+        if (modalOpenRef.current) {
+          pendingDetailsRunIdRef.current = null;
+          setLoadingDetails(false);
+          setSelectedRunDetails(null);
+          return;
+        }
+        sendMtaAction('closePanel');
       }
     });
 
-    sendMtaAction('refresh');
+    sendMtaAction('uiReady');
     return unsubscribe;
   }, []);
 
@@ -66,6 +93,7 @@ export default function App() {
   }, [feedback]);
 
   const handleOpenRunDetails = (runId: number) => {
+    pendingDetailsRunIdRef.current = runId;
     setLoadingDetails(true);
     setSelectedRunDetails(null);
     sendMtaAction('requestRunDetails', { runId });
@@ -183,6 +211,7 @@ export default function App() {
           details={selectedRunDetails}
           loading={loadingDetails}
           onClose={() => {
+            pendingDetailsRunIdRef.current = null;
             setLoadingDetails(false);
             setSelectedRunDetails(null);
           }}

@@ -7,10 +7,10 @@ interface TrackMapPreviewProps {
   heightClass?: string;
 }
 
-const COLOR_SIGNAL = '#D9482F';
-const COLOR_TRACK = '#A29F94';
-const COLOR_FAINT = '#6B695F';
-const COLOR_BG = '#16171A';
+const COLOR_SIGNAL = 'rgb(var(--c-signal))';
+const COLOR_TRACK = 'rgb(var(--c-ink-dim))';
+const COLOR_FAINT = 'rgb(var(--c-ink-faint))';
+const COLOR_BG = 'rgb(var(--c-bg1))';
 
 export function TrackMapPreview({
   checkpoints,

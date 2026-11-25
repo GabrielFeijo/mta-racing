@@ -1,10 +1,10 @@
 import type {
   ActionFeedback,
   BuilderDraft,
+  LiveStatePatch,
   RacingSnapshot,
   RunDetailsPayload,
 } from '@/types/racing';
-import { handleDevBrowserFallback } from '@/lib/dev-mock-snapshot';
 
 declare global {
   interface Window {
@@ -17,9 +17,11 @@ declare global {
 
 type MtaIncomingMessage =
   | { type: 'snapshot'; data: RacingSnapshot }
+  | { type: 'liveState'; data: LiveStatePatch }
   | { type: 'runDetails'; data: RunDetailsPayload | null }
   | { type: 'feedback'; data: ActionFeedback }
-  | { type: 'builderDraft'; data: BuilderDraft };
+  | { type: 'builderDraft'; data: BuilderDraft }
+  | { type: 'escapePressed'; data: Record<string, never> };
 
 type MessageListener = (msg: MtaIncomingMessage) => void;
 
@@ -57,5 +59,5 @@ export function sendMtaAction(action: string, payload: Record<string, unknown> =
     return;
   }
 
-  handleDevBrowserFallback(action, payload);
+  void import('@/lib/dev-mock-snapshot').then((m) => m.handleDevBrowserFallback(action, payload));
 }

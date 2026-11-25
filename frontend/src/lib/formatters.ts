@@ -37,3 +37,10 @@ export const RESULT_STATUS_META: Record<ResultStatus, { label: string; tone: Ton
   dnf_arrested: { label: 'Preso', tone: 'warn' },
   dnf_abandoned: { label: 'Abandonou', tone: 'neutral' },
 };
+
+export const BET_STATUS_META: Record<'pending' | 'won' | 'lost' | 'refunded', { label: string; tone: Tone }> = {
+  pending: { label: 'Pendente', tone: 'neutral' },
+  won: { label: 'Venceu', tone: 'brass' },
+  lost: { label: 'Perdeu', tone: 'signal' },
+  refunded: { label: 'Estornada', tone: 'warn' },
+};

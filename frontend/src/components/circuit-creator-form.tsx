@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Plus, Save } from 'lucide-react';
 import type { BuilderDraft, CircuitMode, CurrencyType, RacingClientConfig } from '@/types/racing';
@@ -12,6 +12,8 @@ interface CircuitCreatorFormProps {
   externalDraft: BuilderDraft | null;
   resetSignal: number;
 }
+
+type NumericFieldKey = 'laps' | 'timeLimitSec' | 'minPlayers' | 'maxPlayers' | 'entryFee';
 
 const FIELD =
   'h-8 w-full rounded-sm border border-line bg-bg2 px-2.5 text-[13px] text-ink outline-none focus:border-line-strong disabled:opacity-40';
@@ -43,8 +45,16 @@ function buildInitialDraft(cfg?: Partial<RacingClientConfig>): BuilderDraft {
   };
 }
 
+function clampInt(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
 export function CircuitCreatorForm({ config, externalDraft, resetSignal }: CircuitCreatorFormProps) {
   const [draft, setDraft] = useState<BuilderDraft>(() => externalDraft ?? buildInitialDraft(config));
+  const [rawNums, setRawNums] = useState<Partial<Record<NumericFieldKey, string>>>({});
+  const lastResetSignalRef = useRef(resetSignal);
+  const configRef = useRef(config);
+  configRef.current = config;
 
   useEffect(() => {
     if (externalDraft) {
@@ -54,14 +64,17 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
         name: externalDraft.name || prev.name,
         description: externalDraft.description || prev.description,
       }));
+      setRawNums({});
     }
   }, [externalDraft]);
 
   useEffect(() => {
-    if (resetSignal > 0) {
-      setDraft(buildInitialDraft(config));
+    if (resetSignal > lastResetSignalRef.current) {
+      lastResetSignalRef.current = resetSignal;
+      setDraft(buildInitialDraft(configRef.current));
+      setRawNums({});
     }
-  }, [resetSignal, config]);
+  }, [resetSignal]);
 
   const minLaps = config?.minLaps ?? 1;
   const maxLaps = config?.maxLaps ?? 10;
@@ -76,11 +89,72 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
     draft.mode === 'circuit' ? (config?.minCheckpointsCircuit ?? 4) : (config?.minCheckpointsSprint ?? 3);
   const houseFeePercent = config?.cleanHouseFeePercent ?? 10;
 
+  const effectiveMinPlayers = draft.minPlayers ?? (config?.defaultMinPlayers ?? 2);
+  const effectiveMaxPlayers = draft.maxPlayers ?? (config?.defaultMaxPlayers ?? 8);
+  const effectiveLaps = draft.mode === 'sprint' ? 1 : draft.laps;
+
+  const getNumInputValue = (key: NumericFieldKey, fallbackNum: number) => rawNums[key] ?? String(fallbackNum);
+
+  const handleNumChange = (key: NumericFieldKey, str: string) => {
+    setRawNums((prev) => ({ ...prev, [key]: str }));
+    if (str.trim() === '') return;
+    const parsed = Number(str);
+    if (Number.isFinite(parsed)) {
+      setDraft((prev) => ({ ...prev, [key]: parsed }));
+    }
+  };
+
+  const handleNumBlur = (key: NumericFieldKey, min: number, max: number, fallbackNum: number) => {
+    const raw = rawNums[key];
+    setRawNums((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (raw === undefined) return;
+    const parsed = Number(raw);
+    const valid = raw.trim() !== '' && Number.isFinite(parsed) ? clampInt(parsed, min, max) : fallbackNum;
+    setDraft((prev) => ({ ...prev, [key]: valid }));
+  };
+
+  const hasEmptyNum = Object.values(rawNums).some((v) => v !== undefined && v.trim() === '');
+  const isFormValid =
+    !hasEmptyNum &&
+    draft.checkpoints.length >= minCheckpointsRequired &&
+    draft.name.trim().length >= minCircuitNameLength &&
+    effectiveLaps >= minLaps &&
+    effectiveLaps <= maxLaps &&
+    draft.timeLimitSec >= minTimeLimitSec &&
+    draft.timeLimitSec <= maxTimeLimitSec &&
+    effectiveMinPlayers >= minCircuitPlayers &&
+    effectiveMaxPlayers <= maxCircuitPlayers &&
+    effectiveMinPlayers <= effectiveMaxPlayers &&
+    draft.entryFee >= minEntryFee &&
+    draft.entryFee <= maxEntryFee;
+
+  const buildSanitizedDraft = (): BuilderDraft => ({
+    ...draft,
+    laps: draft.mode === 'sprint' ? 1 : clampInt(draft.laps || (config?.defaultLaps ?? 1), minLaps, maxLaps),
+    timeLimitSec: clampInt(draft.timeLimitSec || (config?.defaultTimeLimitSec ?? 180), minTimeLimitSec, maxTimeLimitSec),
+    minPlayers: clampInt(effectiveMinPlayers, minCircuitPlayers, maxCircuitPlayers),
+    maxPlayers: Math.max(
+      clampInt(effectiveMinPlayers, minCircuitPlayers, maxCircuitPlayers),
+      clampInt(effectiveMaxPlayers, minCircuitPlayers, maxCircuitPlayers),
+    ),
+    entryFee: clampInt(draft.entryFee || (config?.defaultEntryFee ?? 10000), minEntryFee, maxEntryFee),
+  });
+
   return (
     <Card
       title="Track Studio"
       action={
-        <Button variant="primary" size="sm" icon={Plus} onClick={() => sendMtaAction('startTrackBuilder', { draft })}>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={Plus}
+          onClick={() => sendMtaAction('startTrackBuilder', { draft: buildSanitizedDraft() })}
+        >
           Capturar pontos no mapa
         </Button>
       }
@@ -127,8 +201,9 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
                 min={minLaps}
                 max={maxLaps}
                 disabled={draft.mode === 'sprint'}
-                value={draft.mode === 'sprint' ? 1 : draft.laps}
-                onChange={(e) => setDraft({ ...draft, laps: Number(e.target.value) })}
+                value={draft.mode === 'sprint' ? '1' : getNumInputValue('laps', draft.laps)}
+                onChange={(e) => handleNumChange('laps', e.target.value)}
+                onBlur={() => handleNumBlur('laps', minLaps, maxLaps, config?.defaultLaps ?? 1)}
                 className={NUM}
               />
             </Field>
@@ -137,8 +212,9 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
                 type="number"
                 min={minTimeLimitSec}
                 max={maxTimeLimitSec}
-                value={draft.timeLimitSec}
-                onChange={(e) => setDraft({ ...draft, timeLimitSec: Number(e.target.value) })}
+                value={getNumInputValue('timeLimitSec', draft.timeLimitSec)}
+                onChange={(e) => handleNumChange('timeLimitSec', e.target.value)}
+                onBlur={() => handleNumBlur('timeLimitSec', minTimeLimitSec, maxTimeLimitSec, config?.defaultTimeLimitSec ?? 180)}
                 className={NUM}
               />
             </Field>
@@ -147,8 +223,9 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
                 type="number"
                 min={minCircuitPlayers}
                 max={maxCircuitPlayers}
-                value={draft.minPlayers ?? (config?.defaultMinPlayers ?? 2)}
-                onChange={(e) => setDraft({ ...draft, minPlayers: Number(e.target.value) })}
+                value={getNumInputValue('minPlayers', effectiveMinPlayers)}
+                onChange={(e) => handleNumChange('minPlayers', e.target.value)}
+                onBlur={() => handleNumBlur('minPlayers', minCircuitPlayers, maxCircuitPlayers, config?.defaultMinPlayers ?? 2)}
                 className={NUM}
               />
             </Field>
@@ -157,8 +234,9 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
                 type="number"
                 min={minCircuitPlayers}
                 max={maxCircuitPlayers}
-                value={draft.maxPlayers ?? (config?.defaultMaxPlayers ?? 8)}
-                onChange={(e) => setDraft({ ...draft, maxPlayers: Number(e.target.value) })}
+                value={getNumInputValue('maxPlayers', effectiveMaxPlayers)}
+                onChange={(e) => handleNumChange('maxPlayers', e.target.value)}
+                onBlur={() => handleNumBlur('maxPlayers', minCircuitPlayers, maxCircuitPlayers, config?.defaultMaxPlayers ?? 8)}
                 className={NUM}
               />
             </Field>
@@ -171,8 +249,9 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
                 min={minEntryFee}
                 max={maxEntryFee}
                 step={500}
-                value={draft.entryFee}
-                onChange={(e) => setDraft({ ...draft, entryFee: Number(e.target.value) })}
+                value={getNumInputValue('entryFee', draft.entryFee)}
+                onChange={(e) => handleNumChange('entryFee', e.target.value)}
+                onBlur={() => handleNumBlur('entryFee', minEntryFee, maxEntryFee, config?.defaultEntryFee ?? 10000)}
                 className={NUM}
               />
             </Field>
@@ -221,8 +300,8 @@ export function CircuitCreatorForm({ config, externalDraft, resetSignal }: Circu
             variant="primary"
             icon={Save}
             className="w-full"
-            disabled={draft.checkpoints.length < minCheckpointsRequired || draft.name.trim().length < minCircuitNameLength}
-            onClick={() => sendMtaAction('saveCircuit', { circuit: draft })}
+            disabled={!isFormValid}
+            onClick={() => sendMtaAction('saveCircuit', { circuit: buildSanitizedDraft() })}
           >
             Salvar circuito oficial
           </Button>

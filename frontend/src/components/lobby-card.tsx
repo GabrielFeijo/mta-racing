@@ -10,6 +10,7 @@ interface LobbyCardProps {
   run: ActiveRun;
   profile: PlayerProfile;
   canEnterRace: boolean;
+  isPoliceBlocked: boolean;
   minSideBet: number;
   maxSideBet: number;
   allowParticipantBetting: boolean;
@@ -21,6 +22,7 @@ export function LobbyCard({
   run,
   profile,
   canEnterRace,
+  isPoliceBlocked,
   minSideBet,
   maxSideBet,
   allowParticipantBetting,
@@ -33,7 +35,11 @@ export function LobbyCard({
   const isJoined = run.participants.some((p) => p.charId === profile.charId);
   const isHost = run.hostCharId === profile.charId;
   const canStart = isHost || profile.canBuildCircuits;
-  const canBet = allowParticipantBetting || !isJoined;
+  const hasMinPlayers = run.participants.length >= run.minPlayers;
+  const hasRoom = run.participants.length < run.maxPlayers;
+  const entryBalance = run.entryCurrency === 'dirty' ? profile.dirtyMoney : profile.cleanMoney;
+  const hasJoinBalance = entryBalance >= run.entryFee;
+  const canBet = !isPoliceBlocked && (allowParticipantBetting || !isJoined);
 
   const activeTarget = run.participants.some((p) => p.charId === selectedTarget) ? selectedTarget : firstTarget;
 
@@ -72,12 +78,22 @@ export function LobbyCard({
 
           <div className="flex items-center gap-2">
             {!isJoined && (
-              <Button variant="primary" disabled={!canEnterRace} onClick={() => sendMtaAction('joinRun', { runId: run.id })}>
-                Inscrever-se
+              <Button
+                variant="primary"
+                disabled={!canEnterRace || !hasJoinBalance || !hasRoom}
+                title={!hasRoom ? 'Sala lotada' : !hasJoinBalance ? 'Saldo insuficiente para inscrição' : undefined}
+                onClick={() => sendMtaAction('joinRun', { runId: run.id })}
+              >
+                {!hasRoom ? 'Lotada' : 'Inscrever-se'}
               </Button>
             )}
             {canStart && (
-              <Button variant="primary" icon={Play} onClick={() => sendMtaAction('startRun', { runId: run.id })}>
+              <Button
+                variant={!isJoined ? 'secondary' : 'primary'}
+                icon={Play}
+                disabled={!hasMinPlayers}
+                onClick={() => sendMtaAction('startRun', { runId: run.id })}
+              >
                 Dar largada ({run.participants.length}/{run.minPlayers}+)
               </Button>
             )}
@@ -92,7 +108,7 @@ export function LobbyCard({
         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {run.participants.map((p, idx) => (
             <div
-              key={p.charId}
+              key={`${p.charId}-${idx}`}
               className={cn(
                 'flex items-center justify-between rounded-sm border px-2.5 py-1.5 text-xs',
                 p.charId === profile.charId ? 'border-line-strong bg-bg3' : 'border-line bg-bg2',
@@ -111,7 +127,11 @@ export function LobbyCard({
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="font-medium text-ink">Apostas paralelas ({run.bets.length})</span>
             <span className="text-2xs text-ink-dim">
-              {canBet ? `Moeda ${currencyLabel(run.entryCurrency).toLowerCase()}` : 'Pilotos inscritos não apostam nesta sala'}
+              {isPoliceBlocked
+                ? 'Policiais em serviço não podem apostar'
+                : canBet
+                  ? `Moeda ${currencyLabel(run.entryCurrency).toLowerCase()}`
+                  : 'Pilotos inscritos não apostam nesta sala'}
             </span>
           </div>
 

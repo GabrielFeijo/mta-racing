@@ -238,6 +238,7 @@ export interface RacingClientConfig {
   minCheckpointsCircuit: number;
   minCircuitNameLength: number;
   minHealthToJoin: number;
+  requireIntactTiresToJoin: boolean;
   blockPoliceFromJoining: boolean;
   ticketItemId: number;
   ticketRequiredAmount: number;
@@ -264,6 +265,12 @@ export interface RacingSnapshot {
   recentPlacements: RecentPlacementRow[];
   topRacers: TopRacerRow[];
   trackRecords: TrackRecordRow[];
+}
+
+export interface LiveStatePatch {
+  profile: PlayerProfile;
+  lobbies: ActiveRun[];
+  liveRuns: ActiveRun[];
 }
 
 export interface ActionFeedback {
