@@ -21,6 +21,50 @@ local function isPlayerInRun(run, player, charId)
     return false
 end
 
+function MtaRaceBetting.hasPlayerBetOnRun(runId, player, charId)
+    local list = activeBets[runId]
+    if not list then
+        return false
+    end
+    for _, bet in ipairs(list) do
+        if bet.bettor == player or (charId and charId > 0 and bet.bettorCharId == charId) then
+            return true
+        end
+    end
+    return false
+end
+
+function MtaRaceBetting.refundBetsOnTarget(runId, targetCharId, notifyReason)
+    local list = activeBets[runId]
+    local targetId = tonumber(targetCharId)
+    if not list or not MtaRaceUtils.isFiniteNumber(targetId) or targetId <= 0 then
+        return 0
+    end
+
+    local refundedCount = 0
+    for i = #list, 1, -1 do
+        local bet = list[i]
+        if bet.targetCharId == targetId then
+            table.remove(list, i)
+            MtaRacePayoutQueue.creditOrQueue(
+                bet.bettor,
+                bet.bettorCharId,
+                bet.amount,
+                bet.currency,
+                "Estorno aposta piloto ausente corrida #" .. runId,
+                notifyReason or string.format("Sua aposta de R$ %d foi estornada pois %s saiu da corrida.", bet.amount, bet.targetName)
+            )
+            persistBetResolution(bet, "refunded", bet.amount)
+            refundedCount = refundedCount + 1
+        end
+    end
+
+    if #list == 0 then
+        activeBets[runId] = nil
+    end
+    return refundedCount
+end
+
 function MtaRaceBetting.getRunBetsSummary(runId)
     local list = activeBets[runId] or {}
     local summary = {}
@@ -37,6 +81,10 @@ function MtaRaceBetting.getRunBetsSummary(runId)
 end
 
 function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
+    if not isElement(player) or not getElementData(player, "loggedin") then
+        return false, "Jogador não autenticado."
+    end
+
     local currencyCfg = Config.Currency
     local isValidPhase = run and (run.status == "lobby" or (currencyCfg.allowBettingDuringCountdown and run.status == "countdown"))
     if not isValidPhase then
@@ -46,12 +94,32 @@ function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
         return false, "Policiais em serviço não podem apostar em rachas ilegais."
     end
 
-    local bettorCharId = tonumber(getElementData(player, "char:id")) or 0
+    local bettorCharId = MtaRaceIntegrations.getPlayerCharId(player)
+    if bettorCharId <= 0 then
+        return false, "Personagem inválido para registrar aposta."
+    end
     if not currencyCfg.allowParticipantBetting and isPlayerInRun(run, player, bettorCharId) then
         return false, "Corredores inscritos nesta sala não podem fazer apostas paralelas."
     end
 
-    local amount = math.floor(tonumber(rawAmount) or 0)
+    local maxBets = tonumber(currencyCfg.maxBetsPerPlayerPerRun) or 3
+    if maxBets > 0 and activeBets[run.id] then
+        local existingCount = 0
+        for _, bet in ipairs(activeBets[run.id]) do
+            if bet.bettorCharId == bettorCharId then
+                existingCount = existingCount + 1
+            end
+        end
+        if existingCount >= maxBets then
+            return false, string.format("Limite de %d aposta(s) por corrida atingido.", maxBets)
+        end
+    end
+
+    local numAmount = tonumber(rawAmount)
+    if not MtaRaceUtils.isFiniteNumber(numAmount) then
+        return false, "Valor de aposta inválido."
+    end
+    local amount = math.floor(numAmount)
     if amount < currencyCfg.minSideBet or amount > currencyCfg.maxSideBet then
         return false, string.format(
             "Valor de aposta deve ficar entre R$ %d e R$ %d.",
@@ -59,9 +127,14 @@ function MtaRaceBetting.placeBet(player, run, targetCharId, rawAmount)
         )
     end
 
+    local targetIdNum = tonumber(targetCharId)
+    if not MtaRaceUtils.isFiniteNumber(targetIdNum) then
+        return false, "Piloto escolhido não está inscrito nesta sala."
+    end
+
     local targetParticipant = nil
     for _, pData in ipairs(run.participants) do
-        if pData.charId == tonumber(targetCharId) then
+        if pData.charId == targetIdNum then
             targetParticipant = pData
             break
         end
@@ -174,16 +247,18 @@ function MtaRaceBetting.settleRunBets(runId, winnerCharId, payoutCurrency)
 
     local houseFee = math.floor(totalPool * (Config.Currency.sideBetHouseFeePercent / 100))
     local netPool = math.max(0, totalPool - houseFee)
+    local matchEntryCurrency = Config.Currency.sideBetPayoutMatchesEntryCurrency ~= false
 
     for _, bet in ipairs(list) do
         if bet.targetCharId == winnerCharId then
             local payout = math.floor((bet.amount / winningStake) * netPool)
+            local payCurrency = matchEntryCurrency and bet.currency or payoutCurrency
             if payout > 0 then
                 MtaRacePayoutQueue.creditOrQueue(
                     bet.bettor,
                     bet.bettorCharId,
                     payout,
-                    payoutCurrency,
+                    payCurrency,
                     "Prêmio de aposta corrida #" .. runId,
                     string.format("Você ganhou R$ %d na aposta!", payout)
                 )

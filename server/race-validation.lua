@@ -58,6 +58,9 @@ function MtaRaceValidation.hasIntactTires(vehicle)
         return false
     end
     local fl, rl, fr, rr = getVehicleWheelStates(vehicle)
+    if getVehicleType(vehicle) == "Bike" then
+        return fl == 0 and rl == 0
+    end
     return fl == 0 and rl == 0 and fr == 0 and rr == 0
 end
 
@@ -67,6 +70,9 @@ function MtaRaceValidation.validateEntry(player, circuit, activePlayerRunMap, pe
 
     if not isElement(player) or not getElementData(player, "loggedin") then
         return false, "Jogador não autenticado."
+    end
+    if MtaRaceIntegrations.getPlayerCharId(player) <= 0 then
+        return false, "Personagem inválido."
     end
     if activePlayerRunMap[player] or (pendingCreations and pendingCreations[player]) then
         return false, "Você já está inscrito em uma corrida."
@@ -109,6 +115,9 @@ function MtaRaceValidation.validateForStart(pData, circuit)
     local player = pData and pData.player
 
     if not isElement(player) or not getElementData(player, "loggedin") then
+        return false
+    end
+    if MtaRaceIntegrations.getPlayerCharId(player) <= 0 then
         return false
     end
     if raceCfg.blockPoliceFromJoining and MtaRaceIntegrations.isPoliceOnDuty(player) then
@@ -182,26 +191,37 @@ function MtaRaceValidation.validateCheckpointHit(run, pData, cpIndex)
     if not isElement(pData.vehicle) or getPedOccupiedVehicle(pData.player) ~= pData.vehicle then
         return false
     end
+    if getElementDimension(pData.vehicle) ~= 0 or getElementInterior(pData.vehicle) ~= 0 then
+        return false
+    end
     if Config.Race.requireDriverSeat and getPedOccupiedVehicleSeat(pData.player) ~= 0 then
         return false
     end
-    if tonumber(cpIndex) ~= pData.currentCp then
-        return false
-    end
 
-    local cp = run.circuit.checkpoints[cpIndex]
-    if not cp then
+    local targetCp = tonumber(cpIndex)
+    if not MtaRaceUtils.isFiniteNumber(targetCp) or targetCp ~= pData.currentCp then
         return false
     end
 
     local raceCfg = Config.Race
+    local nowTick = getTickCount()
+    local minIntervalMs = raceCfg.minCheckpointIntervalMs or 350
+    if pData.lastCpTick and (nowTick - pData.lastCpTick) < minIntervalMs then
+        return false
+    end
+
+    local cp = run.circuit.checkpoints[targetCp]
+    if not cp then
+        return false
+    end
+
     local vx, vy, vz = getElementPosition(pData.vehicle)
     local speed = MtaRaceValidation.getVehicleSpeedKmh(pData.vehicle)
     local speedMps = speed / 3.6
     local cpRadius = tonumber(cp.radius) or raceCfg.checkpointRadius
     local allowedDist = math.min(
-        raceCfg.maxServerValidationRadius or 90.0,
-        cpRadius + (raceCfg.checkpointHitPadding or 2.0) + (raceCfg.checkpointTolerance or 12.0) + (speedMps * (raceCfg.serverSyncWindowSec or 0.65))
+        raceCfg.maxServerValidationRadius or 55.0,
+        cpRadius + (raceCfg.checkpointHitPadding or 2.0) + (raceCfg.checkpointTolerance or 8.0) + (speedMps * (raceCfg.serverSyncWindowSec or 0.45))
     )
     local maxDz = (raceCfg.checkpointMaxHeightDiff or 14.0) * 1.5
 
@@ -210,6 +230,7 @@ function MtaRaceValidation.validateCheckpointHit(run, pData, cpIndex)
         return false
     end
 
+    pData.lastCpTick = nowTick
     pData.prevServerPos = pData.currServerPos or { x = vx, y = vy, z = vz }
     pData.currServerPos = { x = vx, y = vy, z = vz }
 

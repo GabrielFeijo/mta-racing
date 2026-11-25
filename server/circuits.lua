@@ -31,33 +31,41 @@ local function hydrateCircuitRow(row)
     return circuit
 end
 
-local function sanitizePointsList(rawPoints, isGrid)
+local function sanitizePointsList(rawPoints, isGrid, maxPoints)
     if type(rawPoints) ~= "table" then
-        return {}
+        return {}, false
+    end
+
+    if maxPoints and #rawPoints > maxPoints then
+        return nil, true
     end
 
     local clean = {}
     for _, pt in ipairs(rawPoints) do
-        local x, y, z = tonumber(pt.x), tonumber(pt.y), tonumber(pt.z)
-        if x and y and z then
-            if isGrid then
-                table.insert(clean, {
-                    x = x,
-                    y = y,
-                    z = z,
-                    rot = tonumber(pt.rot) or 0,
-                })
-            else
-                table.insert(clean, {
-                    x = x,
-                    y = y,
-                    z = z,
-                    radius = MtaRaceUtils.sanitizeNumber(pt.radius, Config.Race.minCheckpointRadius, Config.Race.maxCheckpointRadius, Config.Race.checkpointRadius),
-                })
+        if type(pt) == "table" then
+            local x, y, z = tonumber(pt.x), tonumber(pt.y), tonumber(pt.z)
+            if MtaRaceUtils.isFiniteNumber(x) and MtaRaceUtils.isFiniteNumber(y) and MtaRaceUtils.isFiniteNumber(z)
+                and x >= -4000 and x <= 4000 and y >= -4000 and y <= 4000 and z >= -200 and z <= 1500 then
+                if isGrid then
+                    local rot = tonumber(pt.rot)
+                    table.insert(clean, {
+                        x = math.floor(x * 1000 + 0.5) / 1000,
+                        y = math.floor(y * 1000 + 0.5) / 1000,
+                        z = math.floor(z * 1000 + 0.5) / 1000,
+                        rot = MtaRaceUtils.isFiniteNumber(rot) and ((rot % 360 + 360) % 360) or 0,
+                    })
+                else
+                    table.insert(clean, {
+                        x = math.floor(x * 1000 + 0.5) / 1000,
+                        y = math.floor(y * 1000 + 0.5) / 1000,
+                        z = math.floor(z * 1000 + 0.5) / 1000,
+                        radius = MtaRaceUtils.sanitizeNumber(pt.radius, Config.Race.minCheckpointRadius, Config.Race.maxCheckpointRadius, Config.Race.checkpointRadius),
+                    })
+                end
             end
         end
     end
-    return clean
+    return clean, false
 end
 
 local function buildStarterCircuitTable(id, starter, distKm)
@@ -154,21 +162,6 @@ local function assignStarterSlots(systemTracksList, systemTracksByName)
         end
     end
 
-    local cursor = 1
-    for idx in ipairs(Config.StarterCircuits) do
-        if not assignments[idx] then
-            while cursor <= #systemTracksList and usedSystemIds[systemTracksList[cursor].id] do
-                cursor = cursor + 1
-            end
-            if cursor <= #systemTracksList then
-                local slotTrack = systemTracksList[cursor]
-                assignments[idx] = slotTrack
-                usedSystemIds[slotTrack.id] = true
-                cursor = cursor + 1
-            end
-        end
-    end
-
     return assignments, usedSystemIds
 end
 
@@ -220,6 +213,11 @@ end
 
 local function seedStarterCircuitsIfEmpty(onReady)
     MtaRaceDB.query(function(rows)
+        if not rows then
+            if onReady then onReady() end
+            return
+        end
+
         local systemTracksList, systemTracksByName, hasAnyRow = collectSystemTracks(rows)
         local shouldSync = (not hasAnyRow) or Config.Race.syncStarterCircuitsOnStart
         if not shouldSync then
@@ -258,33 +256,44 @@ local function normalizeCircuitPayload(payload)
 
     local raceCfg = Config.Race
     local currencyCfg = Config.Currency
-    local name = MtaRaceUtils.stripColorCodes(tostring(payload.name or "")):sub(1, raceCfg.maxCircuitNameLength)
+    local cleanedName = MtaRaceUtils.trim(MtaRaceUtils.stripColorCodes(tostring(payload.name or "")))
+    local name = MtaRaceUtils.utf8Sub(cleanedName, raceCfg.maxCircuitNameLength)
     if #name < raceCfg.minCircuitNameLength then
         return nil, string.format("O nome do circuito deve ter pelo menos %d caracteres.", raceCfg.minCircuitNameLength)
     end
 
     local mode = payload.mode == "circuit" and "circuit" or "sprint"
-    local checkpoints = sanitizePointsList(payload.checkpoints, false)
+    local maxCps = raceCfg.maxCheckpointsPerCircuit or 80
+    local checkpoints, tooManyCps = sanitizePointsList(payload.checkpoints, false, maxCps)
+    if tooManyCps then
+        return nil, string.format("Máximo de %d checkpoints permitidos por circuito.", maxCps)
+    end
     local minCps = mode == "circuit" and raceCfg.minCheckpointsCircuit or raceCfg.minCheckpointsSprint
     if #checkpoints < minCps then
         return nil, string.format("Modo %s exige pelo menos %d checkpoints.", mode, minCps)
     end
 
-    local startGrid = sanitizePointsList(payload.startGrid, true)
-    if #startGrid == 0 then
-        startGrid = buildAutoAlignedGrid(checkpoints, payload.maxPlayers)
+    local maxGrid = raceCfg.maxGridSlotsPerCircuit or 16
+    local startGrid, tooManyGrid = sanitizePointsList(payload.startGrid, true, maxGrid)
+    if tooManyGrid then
+        return nil, string.format("Máximo de %d vagas no grid de largada.", maxGrid)
     end
 
     local laps = mode == "circuit"
-        and MtaRaceUtils.sanitizeNumber(payload.laps, raceCfg.minLaps, raceCfg.maxLaps, raceCfg.defaultLaps)
+        and math.floor(MtaRaceUtils.sanitizeNumber(payload.laps, raceCfg.minLaps, raceCfg.maxLaps, raceCfg.defaultLaps))
         or 1
-    local timeLimitSec = MtaRaceUtils.sanitizeNumber(payload.timeLimitSec, raceCfg.minTimeLimitSec, raceCfg.maxTimeLimitSec, raceCfg.defaultTimeLimitSec)
-    local minPlayers = MtaRaceUtils.sanitizeNumber(payload.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers)
-    local maxPlayers = MtaRaceUtils.sanitizeNumber(payload.maxPlayers, minPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMaxPlayers)
-    local entryFee = MtaRaceUtils.sanitizeNumber(payload.entryFee, currencyCfg.minEntryFee, currencyCfg.maxEntryFee, currencyCfg.defaultEntryFee)
+    local timeLimitSec = math.floor(MtaRaceUtils.sanitizeNumber(payload.timeLimitSec, raceCfg.minTimeLimitSec, raceCfg.maxTimeLimitSec, raceCfg.defaultTimeLimitSec))
+    local minPlayers = math.floor(MtaRaceUtils.sanitizeNumber(payload.minPlayers, raceCfg.minCircuitPlayers, raceCfg.maxCircuitPlayers, raceCfg.defaultMinPlayers))
+    local maxPlayers = math.floor(MtaRaceUtils.sanitizeNumber(payload.maxPlayers, minPlayers, raceCfg.maxCircuitPlayers, math.max(minPlayers, raceCfg.defaultMaxPlayers)))
+    if #startGrid == 0 then
+        startGrid = buildAutoAlignedGrid(checkpoints, maxPlayers)
+    end
+
+    local entryFee = math.floor(MtaRaceUtils.sanitizeNumber(payload.entryFee, currencyCfg.minEntryFee, currencyCfg.maxEntryFee, currencyCfg.defaultEntryFee))
     local entryCurrency = payload.entryCurrency == "dirty" and "dirty" or (payload.entryCurrency == "clean" and "clean" or currencyCfg.defaultEntryCurrency)
     local payoutCurrency = payload.payoutCurrency == "clean" and "clean" or (payload.payoutCurrency == "dirty" and "dirty" or currencyCfg.defaultPayoutCurrency)
-    local description = MtaRaceUtils.stripColorCodes(tostring(payload.description or "")):sub(1, raceCfg.maxDescriptionLength)
+    local cleanedDesc = MtaRaceUtils.trim(MtaRaceUtils.stripColorCodes(tostring(payload.description or "")))
+    local description = MtaRaceUtils.utf8Sub(cleanedDesc, raceCfg.maxDescriptionLength)
     local distanceKm = MtaRaceUtils.calculatePathDistanceKm(checkpoints, mode == "circuit") * laps
 
     return {

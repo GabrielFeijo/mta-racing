@@ -2,6 +2,29 @@ MtaRaceDB = {}
 
 local connection = nil
 
+local function getMysqlResourceName()
+    local resCfg = Config.Integrations and Config.Integrations.resources
+    return (resCfg and resCfg.mysql) or "spc_mysql"
+end
+
+local function ensureConnection()
+    if isElement(connection) then
+        return connection
+    end
+    local mysqlName = getMysqlResourceName()
+    local mysqlRes = getResourceFromName(mysqlName)
+    if not mysqlRes or getResourceState(mysqlRes) ~= "running" then
+        connection = nil
+        return nil
+    end
+    connection = exports[mysqlName]:getConnection()
+    if not isElement(connection) then
+        connection = nil
+        return nil
+    end
+    return connection
+end
+
 local SCHEMA_QUERIES = {
     [[
         CREATE TABLE IF NOT EXISTS mta_race_circuits (
@@ -66,6 +89,7 @@ local SCHEMA_QUERIES = {
             prize_won INT UNSIGNED NOT NULL DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_mta_results_run (run_id),
+            INDEX idx_mta_results_run_pos (run_id, status, position),
             INDEX idx_mta_results_circuit_time (circuit_id, status, finish_time_ms),
             INDEX idx_mta_results_char (char_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -103,38 +127,63 @@ local SCHEMA_QUERIES = {
 }
 
 function MtaRaceDB.init()
-    local mysqlRes = getResourceFromName("spc_mysql")
+    local mysqlName = getMysqlResourceName()
+    local mysqlRes = getResourceFromName(mysqlName)
     if not mysqlRes or getResourceState(mysqlRes) ~= "running" then
-        outputDebugString("[mta_racing] Resource spc_mysql não está ativo.", 1)
+        outputDebugString("[mta_racing] Resource " .. mysqlName .. " não está ativo.", 1)
         return false
     end
 
-    connection = exports.spc_mysql:getConnection()
-    if not connection then
-        outputDebugString("[mta_racing] Falha ao obter conexão MySQL de spc_mysql.", 1)
+    connection = exports[mysqlName]:getConnection()
+    if not isElement(connection) then
+        connection = nil
+        outputDebugString("[mta_racing] Falha ao obter conexão MySQL de " .. mysqlName .. ".", 1)
         return false
     end
 
     for _, sql in ipairs(SCHEMA_QUERIES) do
         dbExec(connection, sql)
     end
+
+    MtaRaceDB.query(function(rows)
+        local count = rows and rows[1] and tonumber(rows[1].cnt) or 0
+        if count == 0 then
+            MtaRaceDB.exec("ALTER TABLE mta_race_results ADD INDEX idx_mta_results_run_pos (run_id, status, position)")
+        end
+    end, [[
+        SELECT COUNT(*) AS cnt
+        FROM INFORMATION_SCHEMA.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'mta_race_results'
+          AND INDEX_NAME = 'idx_mta_results_run_pos'
+    ]])
+
     return true
 end
 
 function MtaRaceDB.query(callback, sql, ...)
-    if not connection then
+    local conn = ensureConnection()
+    if not conn then
         if callback then
             callback(nil)
         end
         return false
     end
 
-    return dbQuery(function(qh)
-        local rows, numRows, lastInsertId = dbPoll(qh, 0)
+    local qh = dbQuery(function(handle)
+        local rows, numRows, lastInsertId = dbPoll(handle, 0)
         if callback then
             callback(rows, numRows, lastInsertId)
         end
-    end, connection, sql, ...)
+    end, conn, sql, ...)
+
+    if not qh then
+        if callback then
+            callback(nil)
+        end
+        return false
+    end
+    return qh
 end
 
 function MtaRaceDB.queryAll(specs, callback)
@@ -157,7 +206,7 @@ function MtaRaceDB.queryAll(specs, callback)
         return
     end
 
-    if not connection then
+    if not ensureConnection() then
         local empty = {}
         for _, key in ipairs(keys) do
             empty[key] = {}
@@ -186,26 +235,63 @@ function MtaRaceDB.queryAll(specs, callback)
 end
 
 function MtaRaceDB.exec(sql, ...)
-    if not connection then
+    local conn = ensureConnection()
+    if not conn then
         return false
     end
-    return dbExec(connection, sql, ...)
+    return dbExec(conn, sql, ...)
+end
+
+function MtaRaceDB.execAsync(callback, sql, ...)
+    local conn = ensureConnection()
+    if not conn then
+        if callback then
+            callback(false, 0, nil)
+        end
+        return false
+    end
+
+    local qh = dbQuery(function(handle)
+        local rows, numRows, lastInsertId = dbPoll(handle, 0)
+        local ok = rows ~= false and rows ~= nil
+        if callback then
+            callback(ok, tonumber(numRows) or 0, lastInsertId)
+        end
+    end, conn, sql, ...)
+
+    if not qh then
+        if callback then
+            callback(false, 0, nil)
+        end
+        return false
+    end
+    return qh
 end
 
 function MtaRaceDB.insertAsync(callback, sql, ...)
-    if not connection then
+    local conn = ensureConnection()
+    if not conn then
         if callback then
             callback(false, nil)
         end
         return false
     end
 
-    return dbQuery(function(qh)
-        local _, _, insertId = dbPoll(qh, 0)
+    local qh = dbQuery(function(handle)
+        local rows, _, insertId = dbPoll(handle, 0)
+        local ok = rows ~= false and insertId ~= nil
         if callback then
-            callback(insertId ~= nil, insertId)
+            callback(ok, insertId)
         end
-    end, connection, sql, ...)
+    end, conn, sql, ...)
+
+    if not qh then
+        if callback then
+            callback(false, nil)
+        end
+        return false
+    end
+    return qh
 end
 
 function MtaRaceDB.fetchRecentRuns(limitCount, callback)
@@ -226,27 +312,32 @@ function MtaRaceDB.fetchRecentRuns(limitCount, callback)
             r.police_alerted,
             DATE_FORMAT(r.started_at, '%Y-%m-%d %H:%i:%s') AS started_at,
             DATE_FORMAT(r.ended_at, '%Y-%m-%d %H:%i:%s') AS ended_at,
-            (
-                SELECT res.player_name
-                FROM mta_race_results res
-                WHERE res.run_id = r.id AND res.status = 'finished'
-                ORDER BY res.position ASC
-                LIMIT 1
-            ) AS winner_name,
-            (
-                SELECT res.finish_time_ms
-                FROM mta_race_results res
-                WHERE res.run_id = r.id AND res.status = 'finished'
-                ORDER BY res.position ASC
-                LIMIT 1
-            ) AS winner_time_ms,
-            (
-                SELECT COUNT(*)
-                FROM mta_race_results res
-                WHERE res.run_id = r.id
-            ) AS participant_count
+            win.player_name AS winner_name,
+            win.finish_time_ms AS winner_time_ms,
+            COALESCE(cnt.participant_count, 0) AS participant_count
         FROM mta_race_runs r
         INNER JOIN mta_race_circuits c ON c.id = r.circuit_id
+        LEFT JOIN (
+            SELECT run_id, COUNT(*) AS participant_count
+            FROM mta_race_results
+            GROUP BY run_id
+        ) cnt ON cnt.run_id = r.id
+        LEFT JOIN (
+            SELECT r1.run_id, r1.player_name, r1.finish_time_ms
+            FROM mta_race_results r1
+            INNER JOIN (
+                SELECT res.run_id, MIN(res.id) AS winner_id
+                FROM mta_race_results res
+                INNER JOIN (
+                    SELECT run_id, MIN(position) AS best_pos
+                    FROM mta_race_results
+                    WHERE status = 'finished' AND position > 0
+                    GROUP BY run_id
+                ) bp ON bp.run_id = res.run_id AND bp.best_pos = res.position
+                WHERE res.status = 'finished'
+                GROUP BY res.run_id
+            ) pick ON pick.winner_id = r1.id
+        ) win ON win.run_id = r.id
         WHERE r.status IN ('finished', 'cancelled')
         ORDER BY r.id DESC
         LIMIT ?
@@ -295,7 +386,7 @@ function MtaRaceDB.fetchTopRacers(limitCount, callback)
     local sql = [[
         SELECT
             char_id,
-            MAX(player_name) AS player_name,
+            SUBSTRING_INDEX(GROUP_CONCAT(player_name ORDER BY id DESC SEPARATOR '\n'), '\n', 1) AS player_name,
             COUNT(*) AS total_races,
             SUM(CASE WHEN status = 'finished' AND position = 1 THEN 1 ELSE 0 END) AS wins,
             SUM(CASE WHEN status = 'finished' AND position <= 3 THEN 1 ELSE 0 END) AS podiums,
@@ -314,7 +405,7 @@ function MtaRaceDB.fetchTopRacers(limitCount, callback)
 end
 
 function MtaRaceDB.fetchTrackRecords(limitCount, callback)
-    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 50, 20)
+    local safeLimit = MtaRaceUtils.sanitizeNumber(limitCount, 1, 100, 20)
     local sql = [[
         SELECT
             res.circuit_id,
@@ -340,6 +431,7 @@ function MtaRaceDB.fetchTrackRecords(limitCount, callback)
             GROUP BY r1.circuit_id
         ) picked ON picked.record_id = res.id
         INNER JOIN mta_race_circuits c ON c.id = res.circuit_id
+        WHERE c.is_active = 1
         ORDER BY c.id ASC
         LIMIT ?
     ]]

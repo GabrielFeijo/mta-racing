@@ -1,7 +1,9 @@
 MtaRaceVendor = {}
 
 local vendorPed = nil
+local vendorBlip = nil
 local buyCooldowns = {}
+local antiSpamGuard = {}
 
 function MtaRaceVendor.init()
     local cfg = Config.NpcVendor
@@ -19,15 +21,20 @@ function MtaRaceVendor.init()
 
     if cfg.showMapBlip and isElement(vendorPed) then
         local mc = cfg.markerColor or { 217, 72, 47, 255 }
-        local blip = createBlipAttachedTo(vendorPed, cfg.blipIcon or 55, 2, mc[1], mc[2], mc[3], 255, 0, cfg.blipDistance or 250)
-        setElementData(blip, "blipName", cfg.title)
+        vendorBlip = createBlipAttachedTo(vendorPed, cfg.blipIcon or 55, 2, mc[1], mc[2], mc[3], 255, 0, cfg.blipDistance or 250)
+        if isElement(vendorBlip) then
+            setElementData(vendorBlip, "blipName", cfg.title)
+        end
     end
 end
 
 function MtaRaceVendor.destroy()
+    if isElement(vendorBlip) then destroyElement(vendorBlip) end
     if isElement(vendorPed) then destroyElement(vendorPed) end
+    vendorBlip = nil
     vendorPed = nil
     buyCooldowns = {}
+    antiSpamGuard = {}
 end
 
 local function handleBuyTicket(player)
@@ -37,6 +44,13 @@ local function handleBuyTicket(player)
     if not isElement(player) or not getElementData(player, "loggedin") then
         return
     end
+
+    local now = getTickCount()
+    if antiSpamGuard[player] and (now - antiSpamGuard[player]) < 300 then
+        return
+    end
+    antiSpamGuard[player] = now
+
     if isPedInVehicle(player) then
         MtaRaceIntegrations.notify(player, "Saia do veículo para negociar com o contato clandestino.", "error")
         return
@@ -45,12 +59,6 @@ local function handleBuyTicket(player)
         MtaRaceIntegrations.notify(player, "Policiais em serviço não negociam com contatos clandestinos.", "error")
         return
     end
-
-    local now = getTickCount()
-    if buyCooldowns[player] and (now - buyCooldowns[player]) < Config.Ticket.npcBuyCooldownMs then
-        return
-    end
-    buyCooldowns[player] = now
 
     local cfg = Config.NpcVendor
     if getElementDimension(player) ~= cfg.dimension or getElementInterior(player) ~= cfg.interior then
@@ -64,11 +72,17 @@ local function handleBuyTicket(player)
         return
     end
 
+    if buyCooldowns[player] and (now - buyCooldowns[player]) < Config.Ticket.npcBuyCooldownMs then
+        return
+    end
+
     local price = Config.Ticket.priceClean
     if MtaRaceIntegrations.getBalance(player, "clean") < price then
         MtaRaceIntegrations.notify(player, string.format("Você precisa de R$ %d em dinheiro limpo.", price), "error")
         return
     end
+
+    buyCooldowns[player] = now
 
     local reason = string.format("Compra Chip de Racha Clandestino (Item %d)", Config.Ticket.itemId)
     if not MtaRaceIntegrations.debitMoney(player, price, "clean", reason) then
@@ -78,7 +92,7 @@ local function handleBuyTicket(player)
 
     local giveCount = Config.Ticket.giveAmount or 1
     if not MtaRaceIntegrations.giveTicket(player, giveCount) then
-        MtaRaceIntegrations.creditMoney(player, price, "clean", "Estorno mochila cheia (Chip #372)")
+        MtaRaceIntegrations.creditMoney(player, price, "clean", "Estorno mochila cheia (Chip #" .. Config.Ticket.itemId .. ")", true)
         MtaRaceIntegrations.notify(player, "Mochila cheia! Libere espaço antes de comprar o Chip de Racha.", "error")
         return
     end
@@ -96,4 +110,5 @@ end)
 
 addEventHandler("onPlayerQuit", root, function()
     buyCooldowns[source] = nil
+    antiSpamGuard[source] = nil
 end)

@@ -2,6 +2,7 @@ MtaRaceSnapshot = {}
 
 local openPanelPlayers = {}
 local historyCache = nil
+local historyGeneration = 0
 local isLoadingHistory = false
 local waitingHistoryCallbacks = {}
 
@@ -15,7 +16,7 @@ local function buildPlayerProfilePayload(player)
     local stats = MtaRaceUtils.getVehicleRealStats(vehicle)
 
     return {
-        charId = tonumber(getElementData(player, "char:id")) or 0,
+        charId = MtaRaceIntegrations.getPlayerCharId(player),
         name = MtaRaceUtils.stripColorCodes(getPlayerName(player)),
         cleanMoney = MtaRaceIntegrations.getBalance(player, "clean"),
         dirtyMoney = MtaRaceIntegrations.getBalance(player, "dirty"),
@@ -55,6 +56,7 @@ local function buildClientConfigPayload()
         minCheckpointsCircuit = raceCfg.minCheckpointsCircuit,
         minCircuitNameLength = raceCfg.minCircuitNameLength,
         minHealthToJoin = raceCfg.minHealthToJoin,
+        requireIntactTiresToJoin = raceCfg.requireIntactTiresToJoin,
         blockPoliceFromJoining = raceCfg.blockPoliceFromJoining,
         ticketItemId = ticketCfg.itemId,
         ticketRequiredAmount = ticketCfg.requiredAmount,
@@ -83,6 +85,7 @@ local function fetchHistoryData(callback)
         return
     end
     isLoadingHistory = true
+    local requestGen = historyGeneration
 
     local dbCfg = Config.Database
     local loaded = {}
@@ -95,12 +98,14 @@ local function fetchHistoryData(callback)
             return
         end
 
-        historyCache = loaded
         isLoadingHistory = false
+        if requestGen == historyGeneration then
+            historyCache = loaded
+        end
         local callbacks = waitingHistoryCallbacks
         waitingHistoryCallbacks = {}
         for _, cb in ipairs(callbacks) do
-            cb(historyCache)
+            cb(loaded)
         end
     end
 
@@ -119,6 +124,7 @@ local function fetchHistoryData(callback)
 end
 
 function MtaRaceSnapshot.invalidateHistoryCache()
+    historyGeneration = historyGeneration + 1
     historyCache = nil
 end
 
@@ -159,6 +165,34 @@ function MtaRaceSnapshot.sendToPlayer(player)
             trackRecords = history.trackRecords,
         })
     end)
+end
+
+function MtaRaceSnapshot.sendLiveStateToPlayer(player, lobbies, liveRuns)
+    if not isElement(player) then
+        return
+    end
+    if not lobbies or not liveRuns then
+        lobbies, liveRuns = MtaRaceManager.getPublicActiveState()
+    end
+    triggerClientEvent(player, "mta_racing:receiveLiveState", player, {
+        profile = buildPlayerProfilePayload(player),
+        lobbies = lobbies,
+        liveRuns = liveRuns,
+    })
+end
+
+function MtaRaceSnapshot.broadcastLiveState()
+    if next(openPanelPlayers) == nil then
+        return
+    end
+    local lobbies, liveRuns = MtaRaceManager.getPublicActiveState()
+    for player in pairs(openPanelPlayers) do
+        if isElement(player) then
+            MtaRaceSnapshot.sendLiveStateToPlayer(player, lobbies, liveRuns)
+        else
+            openPanelPlayers[player] = nil
+        end
+    end
 end
 
 function MtaRaceSnapshot.broadcastToOpenPanels()

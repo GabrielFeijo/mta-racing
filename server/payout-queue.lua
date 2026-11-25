@@ -3,13 +3,17 @@ MtaRacePayoutQueue = {}
 local claimingChars = {}
 
 function MtaRacePayoutQueue.findOnlinePlayerByCharId(charId)
-    local targetId = tonumber(charId)
-    if not targetId or targetId <= 0 then
+    local num = tonumber(charId)
+    if not MtaRaceUtils.isFiniteNumber(num) then
+        return nil
+    end
+    local targetId = math.floor(num)
+    if targetId <= 0 then
         return nil
     end
 
     for _, player in ipairs(getElementsByType("player")) do
-        if getElementData(player, "loggedin") and tonumber(getElementData(player, "char:id")) == targetId then
+        if getElementData(player, "loggedin") and MtaRaceIntegrations.getPlayerCharId(player) == targetId then
             return player
         end
     end
@@ -17,14 +21,20 @@ function MtaRacePayoutQueue.findOnlinePlayerByCharId(charId)
 end
 
 function MtaRacePayoutQueue.enqueue(charId, amount, currency, reason)
-    local targetId = tonumber(charId) or 0
-    local value = math.floor(tonumber(amount) or 0)
+    local rawId = tonumber(charId)
+    local rawAmount = tonumber(amount)
+    if not MtaRaceUtils.isFiniteNumber(rawId) or not MtaRaceUtils.isFiniteNumber(rawAmount) then
+        return false
+    end
+
+    local targetId = math.floor(rawId)
+    local value = math.floor(rawAmount)
     if targetId <= 0 or value <= 0 then
         return false
     end
 
     local safeCurrency = currency == "dirty" and "dirty" or "clean"
-    local safeReason = tostring(reason or ""):sub(1, 128)
+    local safeReason = MtaRaceUtils.utf8Sub(tostring(reason or ""), 128)
     return MtaRaceDB.exec([[
         INSERT INTO mta_race_pending_payouts (char_id, amount, currency, reason, claimed)
         VALUES (?, ?, ?, ?, 0)
@@ -32,13 +42,24 @@ function MtaRacePayoutQueue.enqueue(charId, amount, currency, reason)
 end
 
 function MtaRacePayoutQueue.creditOrQueue(player, charId, amount, currency, reason, onlineNotifyMsg)
-    local value = math.floor(tonumber(amount) or 0)
+    local rawAmount = tonumber(amount)
+    local rawCharId = tonumber(charId)
+    if not MtaRaceUtils.isFiniteNumber(rawAmount) then
+        return false
+    end
+    local value = math.floor(rawAmount)
+    local targetCharId = MtaRaceUtils.isFiniteNumber(rawCharId) and math.floor(rawCharId) or 0
     if value <= 0 then
         return false
     end
 
     local safeCurrency = currency == "dirty" and "dirty" or "clean"
-    local recipient = isElement(player) and player or MtaRacePayoutQueue.findOnlinePlayerByCharId(charId)
+    local recipient = nil
+    if isElement(player) and getElementData(player, "loggedin") and MtaRaceIntegrations.getPlayerCharId(player) == targetCharId and targetCharId > 0 then
+        recipient = player
+    elseif targetCharId > 0 then
+        recipient = MtaRacePayoutQueue.findOnlinePlayerByCharId(targetCharId)
+    end
 
     if isElement(recipient) and getElementData(recipient, "loggedin") then
         if MtaRaceIntegrations.creditMoney(recipient, value, safeCurrency, reason) then
@@ -49,7 +70,11 @@ function MtaRacePayoutQueue.creditOrQueue(player, charId, amount, currency, reas
         end
     end
 
-    MtaRacePayoutQueue.enqueue(charId, value, safeCurrency, reason)
+    if targetCharId <= 0 then
+        return false
+    end
+
+    MtaRacePayoutQueue.enqueue(targetCharId, value, safeCurrency, reason)
 
     if isElement(recipient) and getElementData(recipient, "loggedin") then
         local cmd = Config.Commands.claimPayout or "resgatarcorrida"
@@ -67,7 +92,7 @@ function MtaRacePayoutQueue.claimPendingForPlayer(player, notifyIfEmpty)
         return
     end
 
-    local charId = tonumber(getElementData(player, "char:id")) or 0
+    local charId = MtaRaceIntegrations.getPlayerCharId(player)
     if charId <= 0 or claimingChars[charId] then
         return
     end
@@ -75,13 +100,13 @@ function MtaRacePayoutQueue.claimPendingForPlayer(player, notifyIfEmpty)
     claimingChars[charId] = true
 
     MtaRaceDB.query(function(rows)
-        claimingChars[charId] = nil
-
-        if not isElement(player) or not getElementData(player, "loggedin") then
+        if not isElement(player) or not getElementData(player, "loggedin") or MtaRaceIntegrations.getPlayerCharId(player) ~= charId then
+            claimingChars[charId] = nil
             return
         end
 
         if not rows or #rows == 0 then
+            claimingChars[charId] = nil
             if notifyIfEmpty then
                 MtaRaceIntegrations.notify(player, "Você não possui prêmios ou estornos pendentes para resgate.", "info")
             end
@@ -92,46 +117,80 @@ function MtaRacePayoutQueue.claimPendingForPlayer(player, notifyIfEmpty)
         local dirtyTotal = 0
         local failedCount = 0
 
-        for _, row in ipairs(rows) do
+        local function finishClaiming()
+            claimingChars[charId] = nil
+            if not isElement(player) or not getElementData(player, "loggedin") or MtaRaceIntegrations.getPlayerCharId(player) ~= charId then
+                return
+            end
+
+            if cleanTotal > 0 or dirtyTotal > 0 then
+                local parts = {}
+                if cleanTotal > 0 then
+                    table.insert(parts, string.format("R$ %d limpo", cleanTotal))
+                end
+                if dirtyTotal > 0 then
+                    table.insert(parts, string.format("R$ %d em blocos", dirtyTotal))
+                end
+                MtaRaceIntegrations.notify(
+                    player,
+                    "Valores pendentes de corrida resgatados: " .. table.concat(parts, " + ") .. ".",
+                    "success"
+                )
+            end
+
+            if failedCount > 0 then
+                local cmd = Config.Commands.claimPayout or "resgatarcorrida"
+                MtaRaceIntegrations.notify(
+                    player,
+                    string.format("Mochila cheia para %d pagamento(s) em blocos. Libere espaço e use /%s.", failedCount, cmd),
+                    "warning"
+                )
+            end
+        end
+
+        local function processNext(idx)
+            if idx > #rows then
+                finishClaiming()
+                return
+            end
+
+            if not isElement(player) or not getElementData(player, "loggedin") or MtaRaceIntegrations.getPlayerCharId(player) ~= charId then
+                claimingChars[charId] = nil
+                return
+            end
+
+            local row = rows[idx]
             local payoutId = tonumber(row.id)
-            local value = math.floor(tonumber(row.amount) or 0)
+            local rawAmount = tonumber(row.amount)
+            local value = MtaRaceUtils.isFiniteNumber(rawAmount) and math.floor(rawAmount) or 0
             local currency = row.currency == "dirty" and "dirty" or "clean"
             local reason = (row.reason and row.reason ~= "") and row.reason or ("Resgate corrida #" .. tostring(payoutId))
 
-            if value > 0 and MtaRaceIntegrations.creditMoney(player, value, currency, reason) then
-                MtaRaceDB.exec("UPDATE mta_race_pending_payouts SET claimed = 1, claimed_at = NOW() WHERE id = ?", payoutId)
-                if currency == "dirty" then
-                    dirtyTotal = dirtyTotal + value
-                else
-                    cleanTotal = cleanTotal + value
+            if not payoutId or value <= 0 then
+                processNext(idx + 1)
+                return
+            end
+
+            MtaRaceDB.execAsync(function(ok, affectedRows)
+                if ok and affectedRows == 1 then
+                    local stillSameChar = isElement(player) and getElementData(player, "loggedin") and MtaRaceIntegrations.getPlayerCharId(player) == charId
+                    if stillSameChar and MtaRaceIntegrations.creditMoney(player, value, currency, reason) then
+                        if currency == "dirty" then
+                            dirtyTotal = dirtyTotal + value
+                        else
+                            cleanTotal = cleanTotal + value
+                        end
+                    else
+                        MtaRaceDB.exec("UPDATE mta_race_pending_payouts SET claimed = 0, claimed_at = NULL WHERE id = ?", payoutId)
+                        if stillSameChar then
+                            failedCount = failedCount + 1
+                        end
+                    end
                 end
-            elseif value > 0 then
-                failedCount = failedCount + 1
-            end
+                processNext(idx + 1)
+            end, "UPDATE mta_race_pending_payouts SET claimed = 1, claimed_at = NOW() WHERE id = ? AND char_id = ? AND claimed = 0", payoutId, charId)
         end
 
-        if cleanTotal > 0 or dirtyTotal > 0 then
-            local parts = {}
-            if cleanTotal > 0 then
-                table.insert(parts, string.format("R$ %d limpo", cleanTotal))
-            end
-            if dirtyTotal > 0 then
-                table.insert(parts, string.format("R$ %d em blocos", dirtyTotal))
-            end
-            MtaRaceIntegrations.notify(
-                player,
-                "Valores pendentes de corrida resgatados: " .. table.concat(parts, " + ") .. ".",
-                "success"
-            )
-        end
-
-        if failedCount > 0 then
-            local cmd = Config.Commands.claimPayout or "resgatarcorrida"
-            MtaRaceIntegrations.notify(
-                player,
-                string.format("Mochila cheia para %d pagamento(s) em blocos. Libere espaço e use /%s.", failedCount, cmd),
-                "warning"
-            )
-        end
+        processNext(1)
     end, "SELECT id, amount, currency, reason FROM mta_race_pending_payouts WHERE char_id = ? AND claimed = 0 ORDER BY id ASC", charId)
 end

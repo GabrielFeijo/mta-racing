@@ -110,6 +110,12 @@ function MtaRaceGrid.positionVehiclesOnGrid(run)
             z = base.z
         end
 
+        setElementDimension(pData.vehicle, 0)
+        setElementInterior(pData.vehicle, 0)
+        if isElement(pData.player) then
+            setElementDimension(pData.player, 0)
+            setElementInterior(pData.player, 0)
+        end
         setElementPosition(pData.vehicle, x, y, z + raceCfg.gridSpawnHeightOffset)
         setElementRotation(pData.vehicle, 0, 0, rot)
         setElementVelocity(pData.vehicle, 0, 0, 0)

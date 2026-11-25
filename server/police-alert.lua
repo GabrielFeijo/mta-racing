@@ -56,7 +56,8 @@ local function pulseRunRadars(runId)
         return
     end
 
-    local _, officerSet = getOnlinePoliceSet()
+    local officers, officerSet = getOnlinePoliceSet()
+    local hasOfficers = #officers > 0
 
     for player, blip in pairs(tracking.racerBlips) do
         if not isElement(player) or not isElement(blip) then
@@ -69,8 +70,15 @@ local function pulseRunRadars(runId)
             setElementPosition(blip, x, y, z)
             setElementDimension(blip, getElementDimension(player))
             setElementInterior(blip, getElementInterior(player))
-            triggerClientEvent(player, "mta_racing:radarPulsePing", player)
+            if hasOfficers then
+                triggerClientEvent(player, "mta_racing:radarPulsePing", player)
+            end
         end
+    end
+
+    if next(tracking.racerBlips) == nil then
+        MtaRacePolice.stopTrackingRun(runId)
+        return
     end
 
     syncBlipVisibilityForPolice(tracking, officerSet)
@@ -120,7 +128,7 @@ function MtaRacePolice.startTrackingRun(runId, circuitName, participants, onAler
         local activePlayers = {}
         for _, pData in ipairs(participants) do
             local racer = pData.player
-            if isElement(racer) and MtaRaceUtils.isPlayerInIllegalRace(racer) then
+            if isElement(racer) and tonumber(getElementData(racer, "mta_race:activeRunId")) == runId then
                 current.racerBlips[racer] = createRacerBlip(racer)
                 table.insert(activePlayers, racer)
             end

@@ -13,9 +13,9 @@ local function clearPlayerRaceState(player)
     playerRunMap[player] = nil
 end
 
-local function emitSnapshotChanged()
+local function emitSnapshotChanged(includeHistory)
     for _, cb in ipairs(lobbyListeners) do
-        cb()
+        cb(includeHistory == true)
     end
 end
 
@@ -91,27 +91,37 @@ end
 local function broadcastProgress(run)
     local payload = buildProgressPayload(run)
     for _, pData in ipairs(run.participants) do
-        if isElement(pData.player) and (pData.state == "racing" or pData.state == "finished") then
+        if isElement(pData.player) and pData.state == "racing" and playerRunMap[pData.player] == run.id then
             triggerClientEvent(pData.player, "mta_racing:raceProgress", pData.player, payload)
         end
     end
 end
 
 local function cleanupParticipantRuntime(run, pData)
+    if pData.runtimeCleaned then
+        return
+    end
+    pData.runtimeCleaned = true
+
     MtaRaceGrid.clearAbandonState(pData, true)
     if isElement(pData.vehicle) then
-        setElementFrozen(pData.vehicle, false)
-        vehicleRunMap[pData.vehicle] = nil
+        local trackedVeh = vehicleRunMap[pData.vehicle]
+        if trackedVeh and trackedVeh.runId == run.id then
+            setElementFrozen(pData.vehicle, false)
+            vehicleRunMap[pData.vehicle] = nil
+        end
     end
     MtaRacePolice.removeRacerFromRun(run.id, pData.player)
-    clearPlayerRaceState(pData.player)
-    if isElement(pData.player) then
-        triggerClientEvent(pData.player, "mta_racing:stopClientRace", pData.player)
+    if playerRunMap[pData.player] == run.id then
+        clearPlayerRaceState(pData.player)
+        if isElement(pData.player) then
+            triggerClientEvent(pData.player, "mta_racing:stopClientRace", pData.player)
+        end
     end
 end
 
 local function persistParticipantResult(run, pData, position, prizeWon)
-    local stats = MtaRaceUtils.getVehicleRealStats(pData.vehicle)
+    local stats = pData.finalStats or MtaRaceUtils.getVehicleRealStats(pData.vehicle)
     local status = pData.state == "finished" and "finished" or (pData.dnfReason or "dnf_abandoned")
 
     MtaRaceDB.exec([[
@@ -147,9 +157,11 @@ local function concludeRun(runId)
     local finishers = {}
     for _, pData in ipairs(run.participants) do
         if pData.state == "racing" then
+            pData.finalStats = pData.finalStats or MtaRaceUtils.getVehicleRealStats(pData.vehicle)
             pData.state = "dnf"
             pData.dnfReason = "dnf_timeout"
         elseif pData.state == "countdown" then
+            pData.finalStats = pData.finalStats or MtaRaceUtils.getVehicleRealStats(pData.vehicle)
             pData.state = "dnf"
             pData.dnfReason = "dnf_abandoned"
         end
@@ -163,7 +175,9 @@ local function concludeRun(runId)
 
     local payoutCurrency = resolveEffectivePayoutCurrency(run)
     local houseFee = 0
-    if payoutCurrency == "clean" then
+    if #finishers == 0 then
+        houseFee = run.totalPot
+    elseif payoutCurrency == "clean" then
         houseFee = math.floor(run.totalPot * (Config.Currency.cleanHouseFeePercent / 100))
     end
     local netPot = math.max(0, run.totalPot - houseFee)
@@ -230,18 +244,46 @@ local function concludeRun(runId)
         WHERE id = ?
     ]], payoutCurrency, run.totalPot, houseFee, run.policeAlerted and 1 or 0, run.id)
 
-    local winnerText = finishers[1]
-        and string.format("%s (%s)", finishers[1].name, MtaRaceUtils.formatDurationMs(finishers[1].finishTimeMs))
-        or "Sem vencedores (todos DNF)"
+    local logLine = finishers[1]
+        and string.format(
+            "[CORRIDA #%d] Circuito: %s | Vencedor: %s (%s) | Pote: R$ %d (%s) | Pilotos: %d",
+            run.id, run.circuit.name, finishers[1].name, MtaRaceUtils.formatDurationMs(finishers[1].finishTimeMs), netPot, payoutCurrency, #run.participants
+        )
+        or string.format(
+            "[CORRIDA #%d] Circuito: %s | Sem vencedores (todos DNF) | Pote retido: R$ %d (%s) | Pilotos: %d",
+            run.id, run.circuit.name, run.totalPot, payoutCurrency, #run.participants
+        )
 
-    MtaRaceIntegrations.sendDiscordLog(string.format(
-        "[CORRIDA #%d] Circuito: %s | Vencedor: %s | Pote: R$ %d (%s) | Pilotos: %d",
-        run.id, run.circuit.name, winnerText, netPot, payoutCurrency, #run.participants
-    ))
+    MtaRaceIntegrations.sendDiscordLog(logLine)
 
     activeRuns[runId] = nil
     invalidateHistoryCache()
-    emitSnapshotChanged()
+    emitSnapshotChanged(true)
+end
+
+local function cancelCountdownRun(runId)
+    local run = activeRuns[runId]
+    if not run or run.status ~= "countdown" then
+        return
+    end
+
+    run.status = "cancelled"
+    if isTimer(run.countdownTimer) then killTimer(run.countdownTimer) end
+    if isTimer(run.timeoutTimer) then killTimer(run.timeoutTimer) end
+    if isTimer(run.lobbyTimer) then killTimer(run.lobbyTimer) end
+    if isTimer(run.posTrackTimer) then killTimer(run.posTrackTimer) end
+
+    MtaRacePolice.stopTrackingRun(runId)
+    for _, pData in ipairs(run.participants) do
+        cleanupParticipantRuntime(run, pData)
+    end
+
+    MtaRaceBetting.refundAll(runId)
+    MtaRaceDB.exec("UPDATE mta_race_runs SET status = 'cancelled', ended_at = NOW() WHERE id = ?", runId)
+
+    activeRuns[runId] = nil
+    invalidateHistoryCache()
+    emitSnapshotChanged(true)
 end
 
 function MtaRaceManager.cancelLobby(runId, reason)
@@ -264,14 +306,16 @@ function MtaRaceManager.cancelLobby(runId, reason)
                 reason or "Sala cancelada. Taxa estornada."
             )
         end
-        clearPlayerRaceState(pData.player)
+        if playerRunMap[pData.player] == run.id then
+            clearPlayerRaceState(pData.player)
+        end
     end
 
     MtaRaceBetting.refundAll(run.id)
     MtaRaceDB.exec("UPDATE mta_race_runs SET status = 'cancelled', ended_at = NOW() WHERE id = ?", run.id)
     activeRuns[runId] = nil
     invalidateHistoryCache()
-    emitSnapshotChanged()
+    emitSnapshotChanged(true)
     return true
 end
 
@@ -288,12 +332,16 @@ function MtaRaceManager.createRun(player, circuitId, callback)
         return
     end
 
-    local charId = tonumber(getElementData(player, "char:id")) or 0
+    local charId = MtaRaceIntegrations.getPlayerCharId(player)
     local playerName = MtaRaceUtils.stripColorCodes(getPlayerName(player))
     local vehModel = getElementModel(vehicleOrErr)
     local vehName = MtaRaceIntegrations.getVehicleDisplayName(vehModel)
 
-    pendingRunCreations[player] = true
+    pendingRunCreations[player] = {
+        charId = charId,
+        fee = circuit.entryFee,
+        currency = circuit.entryCurrency,
+    }
 
     if not MtaRaceIntegrations.debitMoney(player, circuit.entryFee, circuit.entryCurrency, "Inscrição corrida " .. circuit.name) then
         pendingRunCreations[player] = nil
@@ -366,6 +414,9 @@ function MtaRaceManager.createRun(player, circuitId, callback)
                     topSpeedKmh = 0,
                     dnfReason = nil,
                     abandonTimer = nil,
+                    runtimeCleaned = false,
+                    finalStats = nil,
+                    lastCpTick = 0,
                 }
             },
         }
@@ -378,7 +429,7 @@ function MtaRaceManager.createRun(player, circuitId, callback)
             MtaRaceManager.cancelLobby(runId, "Sala expirada por inatividade no lobby.")
         end, Config.Race.lobbyAutoCancelSec * 1000, 1)
 
-        emitSnapshotChanged()
+        emitSnapshotChanged(false)
         callback(true, run)
     end, [[
         INSERT INTO mta_race_runs
@@ -401,11 +452,15 @@ function MtaRaceManager.joinRun(player, runId)
         return false, vehicleOrErr
     end
 
+    local charId = MtaRaceIntegrations.getPlayerCharId(player)
+    if not Config.Currency.allowParticipantBetting and MtaRaceBetting.hasPlayerBetOnRun(run.id, player, charId) then
+        return false, "Você já registrou uma aposta nesta sala e não pode se inscrever como piloto."
+    end
+
     if not MtaRaceIntegrations.debitMoney(player, run.entryFee, run.entryCurrency, "Inscrição corrida #" .. run.id) then
         return false, "Não foi possível debitar a taxa de inscrição."
     end
 
-    local charId = tonumber(getElementData(player, "char:id")) or 0
     local playerName = MtaRaceUtils.stripColorCodes(getPlayerName(player))
     local vehModel = getElementModel(vehicleOrErr)
 
@@ -425,13 +480,16 @@ function MtaRaceManager.joinRun(player, runId)
         topSpeedKmh = 0,
         dnfReason = nil,
         abandonTimer = nil,
+        runtimeCleaned = false,
+        finalStats = nil,
+        lastCpTick = 0,
     })
 
     run.totalPot = run.totalPot + run.entryFee
     playerRunMap[player] = run.id
     setElementData(player, "mta_race:activeRunId", run.id)
 
-    emitSnapshotChanged()
+    emitSnapshotChanged(false)
     return true, run
 end
 
@@ -455,6 +513,7 @@ function MtaRaceManager.leaveRun(player)
                 "Saída do lobby corrida #" .. run.id,
                 nil
             )
+            MtaRaceBetting.refundBetsOnTarget(run.id, pData.charId, "O piloto escolhido saiu da sala. Sua aposta foi estornada.")
         end
         clearPlayerRaceState(player)
 
@@ -468,7 +527,7 @@ function MtaRaceManager.leaveRun(player)
             MtaRaceIntegrations.notify(run.host, "Você agora é o organizador da sala #" .. run.id .. ".", "info")
         end
 
-        emitSnapshotChanged()
+        emitSnapshotChanged(false)
         return true
     end
 
@@ -492,6 +551,7 @@ local function beginActiveRace(run)
             pData.abandonEjected = false
             pData.dnfNotified = false
             pData.lapStartTick = run.startedTick
+            pData.lastCpTick = run.startedTick
             pData.prevServerPos = { x = vx, y = vy, z = vz }
             pData.currServerPos = { x = vx, y = vy, z = vz }
             if Config.Race.freezeOnCountdown then
@@ -531,12 +591,12 @@ local function beginActiveRace(run)
         MtaRacePolice.startTrackingRun(run.id, run.circuit.name, run.participants, function()
             if activeRuns[run.id] then
                 activeRuns[run.id].policeAlerted = true
-                emitSnapshotChanged()
+                emitSnapshotChanged(false)
             end
         end)
     end
 
-    emitSnapshotChanged()
+    emitSnapshotChanged(false)
 end
 
 function MtaRaceManager.startRun(player, runId)
@@ -552,38 +612,86 @@ function MtaRaceManager.startRun(player, runId)
     local requiredPlayers = MtaRaceUtils.getEffectiveMinPlayers(run.circuit)
 
     local ready = {}
-    local hostSurvived = false
+    local unready = {}
     for _, pData in ipairs(run.participants) do
         local okVeh, veh = MtaRaceValidation.validateForStart(pData, run.circuit)
         if okVeh then
-            pData.vehicle = veh
-            pData.vehicleModel = getElementModel(veh)
-            pData.vehicleName = MtaRaceIntegrations.getVehicleDisplayName(pData.vehicleModel)
+            pData.candidateVehicle = veh
             table.insert(ready, pData)
-            if pData.player == run.host then
-                hostSurvived = true
-            end
         else
-            if run.entryFee > 0 then
-                MtaRacePayoutQueue.creditOrQueue(
-                    pData.player,
-                    pData.charId,
-                    run.entryFee,
-                    run.entryCurrency,
-                    "Estorno falha validação largada #" .. run.id,
-                    string.format("Você foi removido na largada por não atender aos requisitos (veículo, pneus ou item %d).", ticketCfg.itemId)
-                )
-            end
-            run.totalPot = math.max(0, run.totalPot - run.entryFee)
-            clearPlayerRaceState(pData.player)
+            table.insert(unready, pData)
         end
     end
 
-    run.participants = ready
-    if #run.participants == 0 then
-        MtaRaceManager.cancelLobby(run.id, "Sala encerrada: nenhum piloto atendeu aos requisitos na largada.")
-        return false, "Nenhum piloto atendeu aos requisitos na largada."
+    if #ready < requiredPlayers then
+        return false, string.format(
+            "Pilotos prontos insuficientes (%d/%d). Todos devem estar em veículo elegível com chip válido.",
+            #ready, requiredPlayers
+        )
     end
+
+    local confirmed = {}
+    local consumedPlayers = {}
+    for _, pData in ipairs(ready) do
+        local consumedOk = true
+        if ticketCfg.consumeOnStart and ticketCfg.requiredAmount > 0 then
+            consumedOk = MtaRaceIntegrations.consumeTicket(pData.player, ticketCfg.requiredAmount)
+            if consumedOk then
+                table.insert(consumedPlayers, pData.player)
+            end
+        end
+
+        if consumedOk then
+            table.insert(confirmed, pData)
+        else
+            table.insert(unready, pData)
+        end
+    end
+
+    if #confirmed < requiredPlayers then
+        if ticketCfg.consumeOnStart and ticketCfg.requiredAmount > 0 then
+            for _, p in ipairs(consumedPlayers) do
+                if isElement(p) then
+                    MtaRaceIntegrations.giveTicket(p, ticketCfg.requiredAmount)
+                end
+            end
+        end
+        return false, "Não foi possível validar/consumir os chips de todos os pilotos necessários para a largada."
+    end
+
+    for _, pData in ipairs(unready) do
+        if run.entryFee > 0 then
+            MtaRacePayoutQueue.creditOrQueue(
+                pData.player,
+                pData.charId,
+                run.entryFee,
+                run.entryCurrency,
+                "Estorno falha validação largada #" .. run.id,
+                string.format("Você foi removido na largada por não atender aos requisitos (veículo, pneus ou item %d).", ticketCfg.itemId)
+            )
+        end
+        run.totalPot = math.max(0, run.totalPot - run.entryFee)
+        if playerRunMap[pData.player] == run.id then
+            clearPlayerRaceState(pData.player)
+        end
+        MtaRaceBetting.refundBetsOnTarget(run.id, pData.charId, "O piloto escolhido não estava pronto na largada. Sua aposta foi estornada.")
+    end
+
+    local hostSurvived = false
+    for _, pData in ipairs(confirmed) do
+        local veh = pData.candidateVehicle
+        pData.candidateVehicle = nil
+        pData.vehicle = veh
+        pData.vehicleModel = getElementModel(veh)
+        pData.vehicleName = MtaRaceIntegrations.getVehicleDisplayName(pData.vehicleModel)
+        vehicleRunMap[veh] = { runId = run.id, player = pData.player }
+        pData.state = "countdown"
+        if pData.player == run.host then
+            hostSurvived = true
+        end
+    end
+
+    run.participants = confirmed
 
     if not hostSurvived then
         local nextHost = run.participants[1]
@@ -593,19 +701,6 @@ function MtaRaceManager.startRun(player, runId)
         if isElement(run.host) then
             MtaRaceIntegrations.notify(run.host, "Você agora é o organizador da sala #" .. run.id .. ".", "info")
         end
-    end
-
-    if #run.participants < requiredPlayers then
-        emitSnapshotChanged()
-        return false, string.format("São necessários pelo menos %d piloto(s) pronto(s) para iniciar.", requiredPlayers)
-    end
-
-    for _, pData in ipairs(run.participants) do
-        if ticketCfg.consumeOnStart and ticketCfg.requiredAmount > 0 then
-            MtaRaceIntegrations.consumeTicket(pData.player, ticketCfg.requiredAmount)
-        end
-        vehicleRunMap[pData.vehicle] = { runId = run.id, player = pData.player }
-        pData.state = "countdown"
     end
 
     if isTimer(run.lobbyTimer) then killTimer(run.lobbyTimer) end
@@ -622,6 +717,7 @@ function MtaRaceManager.startRun(player, runId)
         laps = run.circuit.laps,
         timeLimitSec = run.circuit.timeLimitSec,
         countdownSec = Config.Race.countdownSec,
+        totalRacers = #run.participants,
         checkpoints = run.circuit.checkpoints,
         startGrid = run.circuit.startGrid,
     }
@@ -634,7 +730,7 @@ function MtaRaceManager.startRun(player, runId)
         beginActiveRace(run)
     end, Config.Race.countdownSec * 1000, 1)
 
-    emitSnapshotChanged()
+    emitSnapshotChanged(false)
     return true
 end
 
@@ -655,19 +751,24 @@ function MtaRaceManager.eliminateParticipant(player, reason)
         return
     end
 
+    pData.finalStats = MtaRaceUtils.getVehicleRealStats(pData.vehicle)
     pData.state = "dnf"
     pData.dnfReason = reason or "dnf_abandoned"
     cleanupParticipantRuntime(run, pData)
 
     if countContendingRacers(run) == 0 then
-        concludeRun(run.id)
+        if run.status == "countdown" then
+            cancelCountdownRun(run.id)
+        else
+            concludeRun(run.id)
+        end
         return
     end
 
     if run.status == "running" then
         broadcastProgress(run)
     end
-    emitSnapshotChanged()
+    emitSnapshotChanged(false)
 end
 
 local function finishParticipant(run, pData)
@@ -678,6 +779,7 @@ local function finishParticipant(run, pData)
         pData.bestLapMs = lapMs
     end
 
+    pData.finalStats = MtaRaceUtils.getVehicleRealStats(pData.vehicle)
     pData.finishTimeMs = totalMs
     pData.state = "finished"
     cleanupParticipantRuntime(run, pData)
@@ -694,7 +796,7 @@ local function finishParticipant(run, pData)
     end
 
     broadcastProgress(run)
-    emitSnapshotChanged()
+    emitSnapshotChanged(false)
 end
 
 function MtaRaceManager.handleCheckpointHit(player, cpIndex)
@@ -741,7 +843,7 @@ function MtaRaceManager.placeSideBet(player, runId, targetCharId, amount)
     local run = activeRuns[tonumber(runId)]
     local ok, result = MtaRaceBetting.placeBet(player, run, targetCharId, amount)
     if ok then
-        emitSnapshotChanged()
+        emitSnapshotChanged(false)
     end
     return ok, result
 end
@@ -806,6 +908,20 @@ end
 
 function MtaRaceManager.shutdownAll()
     MtaRacePolice.stopAll()
+
+    for pendingPlayer, info in pairs(pendingRunCreations) do
+        if type(info) == "table" and info.fee and info.fee > 0 then
+            MtaRacePayoutQueue.creditOrQueue(
+                pendingPlayer,
+                info.charId,
+                info.fee,
+                info.currency,
+                "Estorno reinício sistema (criação sala)",
+                "Sistema reiniciado durante criação da sala. Taxa estornada."
+            )
+        end
+    end
+
     for runId, run in pairs(activeRuns) do
         if run.status == "lobby" then
             MtaRaceManager.cancelLobby(runId, "Sistema de corridas reiniciado. Taxas estornadas.")
@@ -869,9 +985,24 @@ addEventHandler("onPlayerQuit", root, function()
     end
 end)
 
+addEvent("onPlayerArrested", true)
 addEventHandler("onPlayerArrested", root, function()
     if playerRunMap[source] then
         MtaRaceManager.eliminateParticipant(source, "dnf_arrested")
+    end
+end)
+
+addEventHandler("onVehicleStartExit", root, function(player, seat)
+    if (Config.Race.requireDriverSeat and seat ~= 0) or not playerRunMap[player] then
+        return
+    end
+    local run = activeRuns[playerRunMap[player]]
+    if not run or run.status ~= "countdown" then
+        return
+    end
+    local pData = findParticipant(run, player)
+    if pData and pData.state == "countdown" and pData.vehicle == source then
+        cancelEvent()
     end
 end)
 

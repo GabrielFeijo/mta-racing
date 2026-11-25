@@ -1,8 +1,25 @@
 MtaRaceIntegrations = {}
 
+local function getResourceNameByKey(key, fallback)
+    local resCfg = Config.Integrations and Config.Integrations.resources
+    return (resCfg and resCfg[key]) or fallback
+end
+
 local function isResourceRunning(name)
     local res = getResourceFromName(name)
     return res ~= false and getResourceState(res) == "running"
+end
+
+function MtaRaceIntegrations.getPlayerCharId(player)
+    if not isElement(player) then
+        return 0
+    end
+    local raw = tonumber(getElementData(player, "char:id"))
+    if not MtaRaceUtils.isFiniteNumber(raw) then
+        return 0
+    end
+    local charId = math.floor(raw)
+    return charId > 0 and charId or 0
 end
 
 local function isPlayerInAclGroups(player, groupList)
@@ -31,9 +48,10 @@ function MtaRaceIntegrations.notify(player, message, msgType)
     end
 
     local cleanText = MtaRaceUtils.stripColorCodes(message)
-    if Config.Integrations.useInfobox and isResourceRunning("spc_infobox") then
+    local infoboxRes = getResourceNameByKey("infobox", "spc_infobox")
+    if Config.Integrations.useInfobox and isResourceRunning(infoboxRes) then
         local mappedType = msgType == "error" and "error" or (msgType == "success" and "success" or "info")
-        exports.spc_infobox:addNotification(player, cleanText, mappedType)
+        exports[infoboxRes]:addNotification(player, cleanText, mappedType)
         return
     end
 
@@ -46,7 +64,7 @@ function MtaRaceIntegrations.isAuthorizedBuilder(player)
     end
 
     local adminLevel = tonumber(getElementData(player, "acc:admin")) or 0
-    if adminLevel >= Config.Builder.minAdminLevel then
+    if MtaRaceUtils.isFiniteNumber(adminLevel) and adminLevel >= Config.Builder.minAdminLevel then
         return true
     end
 
@@ -58,12 +76,13 @@ function MtaRaceIntegrations.isPoliceOnDuty(player)
         return false
     end
 
-    if Config.Police.checkAdminDuty and isResourceRunning("spc_admin") and exports.spc_admin:isPlayerDuty(player) then
+    local adminRes = getResourceNameByKey("admin", "spc_admin")
+    if Config.Police.checkAdminDuty and isResourceRunning(adminRes) and exports[adminRes]:isPlayerDuty(player) then
         return true
     end
 
     local dutyFaction = tonumber(getElementData(player, "char:dutyfaction"))
-    if dutyFaction and Config.Police.extraPoliceFactions[dutyFaction] then
+    if MtaRaceUtils.isFiniteNumber(dutyFaction) and Config.Police.extraPoliceFactions[dutyFaction] then
         return true
     end
 
@@ -72,12 +91,13 @@ end
 
 function MtaRaceIntegrations.getVehicleDisplayName(model)
     local modelId = tonumber(model)
-    if not modelId then
+    if not MtaRaceUtils.isFiniteNumber(modelId) then
         return "Desconhecido"
     end
 
-    if Config.Integrations.useCarshopNames and isResourceRunning("spc_carshop") then
-        local customName = exports.spc_carshop:getVehicleRealName(modelId)
+    local carshopRes = getResourceNameByKey("carshop", "spc_carshop")
+    if Config.Integrations.useCarshopNames and isResourceRunning(carshopRes) then
+        local customName = exports[carshopRes]:getVehicleRealName(modelId)
         if customName and customName ~= "" and customName ~= "Desconhecido" then
             return customName
         end
@@ -87,26 +107,34 @@ function MtaRaceIntegrations.getVehicleDisplayName(model)
 end
 
 function MtaRaceIntegrations.getTicketCount(player)
-    if not isElement(player) or not isResourceRunning("spc_items") then
+    local itemsRes = getResourceNameByKey("items", "spc_items")
+    if not isElement(player) or not isResourceRunning(itemsRes) then
         return 0
     end
-    return tonumber(exports.spc_items:getPlayerItemCount(player, Config.Ticket.itemId)) or 0
+    local count = tonumber(exports[itemsRes]:getPlayerItemCount(player, Config.Ticket.itemId))
+    return MtaRaceUtils.isFiniteNumber(count) and math.max(0, math.floor(count)) or 0
 end
 
 function MtaRaceIntegrations.consumeTicket(player, amount)
-    if not isElement(player) or not isResourceRunning("spc_items") then
+    local itemsRes = getResourceNameByKey("items", "spc_items")
+    if not isElement(player) or not isResourceRunning(itemsRes) then
         return false
     end
-    local count = math.max(1, math.floor(tonumber(amount) or Config.Ticket.requiredAmount))
-    return exports.spc_items:takePlayerItemAmount(player, Config.Ticket.itemId, count)
+    local num = tonumber(amount)
+    local rawCount = MtaRaceUtils.isFiniteNumber(num) and num or Config.Ticket.requiredAmount
+    local count = math.max(1, math.floor(rawCount))
+    return exports[itemsRes]:takePlayerItemAmount(player, Config.Ticket.itemId, count) == true
 end
 
 function MtaRaceIntegrations.giveTicket(player, amount)
-    if not isElement(player) or not isResourceRunning("spc_items") then
+    local itemsRes = getResourceNameByKey("items", "spc_items")
+    if not isElement(player) or not isResourceRunning(itemsRes) then
         return false
     end
-    local count = math.max(1, math.floor(tonumber(amount) or Config.Ticket.giveAmount))
-    return exports.spc_items:giveItem(player, Config.Ticket.itemId, 1, count, 0, true)
+    local num = tonumber(amount)
+    local rawCount = MtaRaceUtils.isFiniteNumber(num) and num or Config.Ticket.giveAmount
+    local count = math.max(1, math.floor(rawCount))
+    return exports[itemsRes]:giveItem(player, Config.Ticket.itemId, 1, count, 0, true) == true
 end
 
 function MtaRaceIntegrations.getBalance(player, currency)
@@ -115,18 +143,28 @@ function MtaRaceIntegrations.getBalance(player, currency)
     end
 
     if currency == "dirty" then
-        if not isResourceRunning("spc_items") then
+        local itemsRes = getResourceNameByKey("items", "spc_items")
+        if not isResourceRunning(itemsRes) then
             return 0
         end
-        return tonumber(exports.spc_items:getPlayerItemCount(player, Config.Currency.dirtyItemId)) or 0
+        local dirty = tonumber(exports[itemsRes]:getPlayerItemCount(player, Config.Currency.dirtyItemId))
+        return MtaRaceUtils.isFiniteNumber(dirty) and math.max(0, math.floor(dirty)) or 0
     end
 
-    return tonumber(getElementData(player, "char:money")) or 0
+    local clean = tonumber(getElementData(player, "char:money"))
+    return MtaRaceUtils.isFiniteNumber(clean) and clean or 0
 end
 
 function MtaRaceIntegrations.debitMoney(player, amount, currency, reason)
-    local value = math.floor(tonumber(amount) or 0)
-    if value <= 0 then
+    local num = tonumber(amount)
+    if not MtaRaceUtils.isFiniteNumber(num) then
+        return false
+    end
+    local value = math.floor(num)
+    if value < 0 then
+        return false
+    end
+    if value == 0 then
         return true
     end
     if not isElement(player) then
@@ -134,17 +172,19 @@ function MtaRaceIntegrations.debitMoney(player, amount, currency, reason)
     end
 
     if currency == "dirty" then
-        if not isResourceRunning("spc_items") then
+        local itemsRes = getResourceNameByKey("items", "spc_items")
+        if not isResourceRunning(itemsRes) then
             return false
         end
-        local removed = exports.spc_items:takePlayerItemAmount(player, Config.Currency.dirtyItemId, value)
+        local removed = exports[itemsRes]:takePlayerItemAmount(player, Config.Currency.dirtyItemId, value) == true
         if removed then
             MtaRaceIntegrations.logTransaction(player, "race_dirty_spend", value, reason)
         end
         return removed
     end
 
-    local current = tonumber(getElementData(player, "char:money")) or 0
+    local rawCurrent = tonumber(getElementData(player, "char:money"))
+    local current = MtaRaceUtils.isFiniteNumber(rawCurrent) and rawCurrent or 0
     if current < value then
         return false
     end
@@ -154,26 +194,34 @@ function MtaRaceIntegrations.debitMoney(player, amount, currency, reason)
     return true
 end
 
-function MtaRaceIntegrations.creditMoney(player, amount, currency, reason)
-    local value = math.floor(tonumber(amount) or 0)
+function MtaRaceIntegrations.creditMoney(player, amount, currency, reason, skipAnalytics)
+    local num = tonumber(amount)
+    if not MtaRaceUtils.isFiniteNumber(num) then
+        return false
+    end
+    local value = math.floor(num)
     if value <= 0 or not isElement(player) then
         return false
     end
 
     if currency == "dirty" then
-        if not isResourceRunning("spc_items") then
+        local itemsRes = getResourceNameByKey("items", "spc_items")
+        if not isResourceRunning(itemsRes) then
             return false
         end
-        local given = exports.spc_items:giveItem(player, Config.Currency.dirtyItemId, 1, value, 0, true)
-        if given then
+        local given = exports[itemsRes]:giveItem(player, Config.Currency.dirtyItemId, 1, value, 0, true) == true
+        if given and not skipAnalytics then
             MtaRaceIntegrations.logTransaction(player, "race_dirty_earn", value, reason)
         end
         return given
     end
 
-    local current = tonumber(getElementData(player, "char:money")) or 0
+    local rawCurrent = tonumber(getElementData(player, "char:money"))
+    local current = MtaRaceUtils.isFiniteNumber(rawCurrent) and rawCurrent or 0
     setElementData(player, "char:money", current + value)
-    MtaRaceIntegrations.logTransaction(player, "race_clean_earn", value, reason)
+    if not skipAnalytics then
+        MtaRaceIntegrations.logTransaction(player, "race_clean_earn", value, reason)
+    end
     return true
 end
 
@@ -192,10 +240,11 @@ function MtaRaceIntegrations.logEvent(player, eventType, data)
 end
 
 function MtaRaceIntegrations.sendDiscordLog(message)
-    if not Config.Integrations.useDiscordLogs or not isResourceRunning("spc_discordlogs") then
+    local discordRes = getResourceNameByKey("discordLogs", "spc_discordlogs")
+    if not Config.Integrations.useDiscordLogs or not isResourceRunning(discordRes) then
         return
     end
-    exports.spc_discordlogs:sendDiscordMessage(Config.Integrations.discordChannelId, false, message)
+    exports[discordRes]:sendDiscordMessage(Config.Integrations.discordChannelId, false, message)
 end
 
 function MtaRaceIntegrations.alertPoliceUnit(policePlayer, sampleRacer, circuitName, racerCount, zoneName, cityName)
@@ -203,8 +252,9 @@ function MtaRaceIntegrations.alertPoliceUnit(policePlayer, sampleRacer, circuitN
         return
     end
 
-    if Config.Police.triggerNotifyPm and isResourceRunning("notify_pm") and isElement(sampleRacer) then
-        local notifyRes = getResourceFromName("notify_pm")
+    local notifyResName = getResourceNameByKey("notifyPm", "notify_pm")
+    if Config.Police.triggerNotifyPm and isResourceRunning(notifyResName) and isElement(sampleRacer) then
+        local notifyRes = getResourceFromName(notifyResName)
         local notifyRoot = notifyRes and getResourceRootElement(notifyRes) or nil
         if notifyRoot then
             triggerClientEvent(policePlayer, "NotificacaoPm", notifyRoot, "tiro", sampleRacer)
