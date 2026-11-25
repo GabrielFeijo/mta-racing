@@ -1,6 +1,5 @@
 <meta>
     <info author="Gabriel Feijo" name="MTA Underground Racing" version="1.0.0" type="script" description="Sistema completo de corridas ilegais com desgaste mecânico, apostas, GPS policial e painel React + Vite" />
-    <oop>true</oop>
     <min_mta_version client="1.5.9" server="1.5.9" />
 
     <script src="config.lua" type="shared" cache="false" />
@@ -41,10 +40,6 @@
     <file src="assets/shaders/race-gate.fx" />
     <file src="assets/shaders/asphalt-decal.fx" />
 
-    <file src="assets/fonts/display.ttf" />
-    <file src="assets/fonts/display-medium.ttf" />
-    <file src="assets/fonts/ui.ttf" />
-    <file src="assets/fonts/mono.ttf" />
     <file src="frontend/dist/fonts/display.ttf" />
     <file src="frontend/dist/fonts/display-medium.ttf" />
     <file src="frontend/dist/fonts/ui.ttf" />
@@ -53,6 +48,7 @@
     <file src="frontend/dist/index.html" />
     <file src="frontend/dist/assets/app.js" />
     <file src="frontend/dist/assets/app.css" />
+    <file src="frontend/dist/assets/dev-mock-snapshot.js" />
     <file src="frontend/dist/assets/chip-372.svg" />
 
     <export function="getVehicleRealStats" type="shared" />
@@ -63,12 +59,9 @@
         <right name="function.dbQuery" access="true" />
         <right name="function.dbExec" access="true" />
         <right name="function.dbPoll" access="true" />
-        <right name="function.createBrowser" access="true" />
-        <right name="function.loadBrowserURL" access="true" />
-        <right name="function.executeBrowserJavascript" access="true" />
     </aclrequest>
 
     <setting name="browser/dom_access" value="true" />
-    <setting name="browser/plugins_enabled" value="true" />
+    <setting name="browser/plugins_enabled" value="false" />
     <setting name="browser/javascript_enabled" value="true" />
 </meta>

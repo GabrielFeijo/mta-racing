@@ -37,7 +37,7 @@ Assista à demonstração completa do sistema em ação no MTA:SA:
 
 ## 🎯 Destaques
 
-- **Inscrição clandestina por item**: exige o **Chip de Racha Clandestino** (`ID 372` no `script_items`), adquirido no contato NPC nas docas de Los Santos e consumido somente na largada.
+- **Inscrição clandestina por item**: exige o **Chip de Racha Clandestino** (`ID 372` no `spc_items`, configurável em `config.lua`), adquirido no contato NPC nas docas de Los Santos e consumido somente na largada.
 - **Economia mista, apostas e resgate seguro**: inscrições, premiações de pódio e apostas paralelas configuráveis entre dinheiro limpo e blocos de dinheiro sujo (`ID 230`), com cálculo automático de taxas, fila de pagamento offline (`mta_race_pending_payouts`) e resgate automático ou via `/resgatarcorrida`.
 - **Design System "Garage Night" compartilhado**: tokens únicos em [`design/tokens.json`](design/tokens.json) compilados simultaneamente para o painel React (CSS) e o HUD DX (`client/theme.lua`), com fontes embarcadas (`Inter Tight`, `JetBrains Mono`, `Barlow Condensed`). Veja [`DESIGN.md`](DESIGN.md).
 - **HUD e marcadores no asfalto**: contagem regressiva no topo-central, telemetria compacta no inferior-central (respeitando a área do `velocimetro`), faixas SVG pintadas no asfalto sem halos neon (`assets/markers/`) e detecção anti-tunneling no cliente + servidor.
@@ -54,8 +54,8 @@ Assista à demonstração completa do sistema em ação no MTA:SA:
 | `/resgatarcorrida` | Geral | Resgata prêmios ou estornos retidos (offline / mochila cheia) |
 | `/criarpista` | Staff / autorizado | Inicia o construtor 3D de pistas no mapa |
 | `E` | Contato clandestino | Compra o Chip de Racha (`#372`) |
-| `E` / `G` / `Z` | Track Builder 3D | Marca checkpoint (`E`), vaga de grid (`G`) ou desfaz ponto (`Z`) |
-| `X` / `F` / `Backspace` | Track Builder 3D | Alterna Sprint/Circuito (`X`), conclui para o painel (`F`) ou cancela (`Backspace`) |
+| `K` / `L` / `U` | Track Builder 3D | Marca checkpoint (`K`), vaga de grid (`L`) ou desfaz ponto (`U`) |
+| `M` / `P` / `Backspace` | Track Builder 3D | Alterna Sprint/Circuito (`M`), conclui para o painel (`P`) ou cancela (`Backspace`) |
 
 ---
 
