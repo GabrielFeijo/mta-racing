@@ -39,7 +39,7 @@ Font files live in `assets/fonts/` (OFL licenses included). CEF loads them relat
 
 ## Components & HUD
 - **Dashboard primitives**: `frontend/src/components/ui/index.ts` (`Button`, `Card`, `Stat`, `Tag`, `Table`, `Tabs`, `Toast`, `EmptyState`, `Meter`, `Select`).
-- **HUD (`client/race-hud.lua` + `client/ui-kit.lua`)**: countdown at top-center, active race telemetry at bottom-center; bottom-right stays clear for `velocimetro`.
+- **HUD (`client/race-hud.lua` + `client/ui-kit.lua`)**: countdown at top-center, active race telemetry at bottom-center; bottom-right stays clear for `mta_speedometer`.
 - **Markers (`assets/markers/*.svg`)**: worn matte-white asphalt markings (`#F1EFE8`); vendor seal styled after the chip paper label.
 
 ## Build & Deploy

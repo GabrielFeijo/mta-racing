@@ -58,7 +58,7 @@ Visual specification lives in [`DESIGN.md`](DESIGN.md) and the single source of 
 
 ### Client HUD & 3D Markers (`client/`)
 - **Required load order in `meta.xml`**: `client/theme.lua` -> `client/ui-kit.lua` -> `client/fonts.lua` -> `client/surface-sampler.lua` -> `client/custom-markers.lua` -> remaining client scripts.
-- **Reserved screen zone**: bottom-right (`~270px` from right edge) belongs to the external `velocimetro` resource. Active race HUD stays **bottom-center** (`bottomOffset = 56`); countdown stays **top-center** (`topOffsetRatio = 0.14`).
+- **Reserved screen zone**: bottom-right (`~270px` from right edge) belongs to the external `mta_speedometer` resource. Active race HUD stays **bottom-center** (`bottomOffset = 56`); countdown stays **top-center** (`topOffsetRatio = 0.14`).
 - **DX HUD (`client/race-hud.lua`)**: use `MtaRaceUi` (`client/ui-kit.lua`), `MtaRaceTheme`, and `MtaRaceFonts` (`monoMd`/`monoSm` for timers and meters). Animate with `easeOutCubic`/`fadeAlpha` and subtle `1px` text shadow; never use flashing `math.sin()` loops.
 - **3D markers (`assets/markers/*.svg` + `client/custom-markers.lua` + `client/surface-sampler.lua`)**: realistic worn matte-white asphalt road paint (`#F1EFE8`) with low roadside delineators, zero neon halos or floating overhead arches by default. Preserve exact `viewBox` and pixel dimensions expected by `svgCreate` in `SVG_SOURCES`.
 
